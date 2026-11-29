@@ -93,6 +93,14 @@ def emit_func(ast: Function, output: list[str]):
         assert len(ast.statements) == 0
         output.append('    call $printf(l %fmt, ..., w %item)')
 
+    # Inject code for panic function
+    if ast.name == 'panic':
+        assert len(ast.statements) == 0
+        output.append('    call $printf(l %msg, ...)')
+        output.append('    hlt')
+        output.append('}')
+        return
+
 
     # Emit argument local variables
     for param in ast.params:
