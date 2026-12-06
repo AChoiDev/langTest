@@ -1,6 +1,7 @@
 from lang_yacc import parser
 from lang_lex import lexer
-from analysis import analyze, print_ast
+from analysis import analyze
+from print_ast import print_ast
 import qbepy
 import subprocess
 import os

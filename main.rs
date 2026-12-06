@@ -1,9 +1,29 @@
-cprintf fn(fmt: StaticCStr, item: UInt32) {
+fn cprintf(fmt: StaticCStr, item: UInt32) {
     // Code injected here
 }
-panic fn(msg: StaticCStr) {
+// fn panic(msg: StaticCStr) {
     // Code injected here
-}
+// }
+
+// fn divCeil_method(me: UInt, rh: UInt) UInt {
+    // quotient: = me / rh;
+    // leftover: = me - (quotient * rh);
+    // if leftover > 0 {
+    //     return quotient + 1;
+    // } else {
+    //     return quotient;
+    // }
+    // me / other 
+    // ...
+// }
+
+// fn method_UInt_divCeil() {
+    // return me 
+// }
+
+// identity fn(T|) T {
+
+// }
 
 // processNumbers fn(foodGood: Bool, modifier: UInt32) UInt32 {
 //     driveGood: Bool = true
@@ -32,41 +52,89 @@ panic fn(msg: StaticCStr) {
 //     return val3
 // }
 
+// fn complex_ret(arg: Bool) UInt32 {
+    // if arg {
+    //     return 10
+    // } else {
+    //     return 20
+    // }
+// }
+
 // alignment: 4 bytes
 // size: 12 bytes
-Triple struct{
+struct Triple{
     a: UInt32
     b: UInt32
     c: Bool
 }
 
-test_struct fn() {
-    // triple: = Triple{
-    //     b .= 999
-    //     c .= true
-    //     a .= 20
-    // }
+// test_struct fn() {
+//     triple: = Triple{
+//         b .= 999
+//         c .= true
+//         a .= 20
+//     }
 
-    // cprintf(c"a: %d\n", triple.a)
-    // cprintf(c"b: %d\n", triple.b)
+//     cprintf(c"a: %d\n", triple.a)
+//     cprintf(c"b: %d\n", triple.b)
 
-    // if triple.c {
-    //     cprintf(c"c: true", 0)
-    // } else {
-    //     cprintf(c"c: false", 0)
-    // }
+//     if triple.c {
+//         cprintf(c"c: true", 0)
+//     } else {
+//         cprintf(c"c: false", 0)
+//     }
+// }
+
+// ERROR_STR const: StaticCStr = c"Could not convert!"
+
+// fn odd() UInt {
+//     ({
+//         return 3
+//         cprintf(c"woof", 0)
+//     })
+
+//     cprintf(c"woof", 0)
+// }
+
+fn would_panic() UInt {
+    panic(c"Would Panic!\n")
 }
 
-ERROR_STR const: StaticCStr = c"Could not convert!"
-
-main fn() {
-
-    //result: = processNumbers(false, 2)
-
-    cprintf(c"Hello World\n", 0)
-
+fn main() {
+    would_panic()
+    cprintf(c"meow\n", 0)
     // panic(c"Panic!\n")
-    cprintf(c"This should not print\n", 0)
+    
+    ({
+        return
+        cprintf(c"meow", 0)
+    })
+
+    cprintf(c"meow", 0)
+
+    // {
+        // cprintf(c"meow", 0)
+    // }
+    // item: UInt32 = complex_ret(true)
+
+    // lh: UInt = 7
+    // item: = lh.divCeil(2)
+    // a: UInt = 2
+    // c: = item + a
+
+    // cprintf(c"item: %d", item)
+
+
+    // result: = processNumbers(false, 2)
+
+    // cprintf(c"Hello World\n", 0)
+
+    // a: = 1
+    // b: = 2
+    // c: = a + b
+
+    panic(c"Panic!\n")
+    // cprintf(c"This should not print\n", 0)
 
     // u32: UInt32 = 100
     // u64: = as(UInt, u32)

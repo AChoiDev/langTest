@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from lang_yacc import Bool, Call, DotOp, Function, IfExpr, LangFile, LangStruct, Return, Statement, StatementVariable, String, StructInit, TyCon, BinOp, Number, Group, IdExpr
+from lang_yacc import AssignmentStatement, Block, Bool, Call, DotOp, Expr, Function, IfExpr, LangFile, LangStruct, Return, StatementList, StatementVariable, String, StructInit, TyCon, BinOp, Number, Group, IdExpr
 
 @dataclass
 class StructInfo:
@@ -63,6 +63,7 @@ def emit_func(ast: Function, output: list[str]):
     if ast.name == 'main':
         assert ast.ty.name == 'Void'
 
+
     # Emit param to func header
     param_list_output = []
     for param in ast.params:
@@ -86,20 +87,25 @@ def emit_func(ast: Function, output: list[str]):
     else:
         raise Exception('unexpceted return type')
 
+
+
     output.append('@start')
+
+    # Return value may be left uninitialized if a panic occurs.
+    # Therefore we initialize the return temporary to zero here.
+    if ast.ty.name in ['UInt', 'Int', 'StaticCStr']:
+        output.append('%tmp_ret =l copy 0')
+    elif ast.ty.name in ['UInt32', 'Int32', 'Bool']:
+        output.append('%tmp_ret =w copy 0')
+    elif ast.ty.name in ['Void', 'Never']:
+        # Does not return a temporary in this case
+        pass
 
     # Inject code for cprintf function
     if ast.name == 'cprintf':
         assert len(ast.statements) == 0
         output.append('    call $printf(l %fmt, ..., w %item)')
 
-    # Inject code for panic function
-    if ast.name == 'panic':
-        assert len(ast.statements) == 0
-        output.append('    call $printf(l %msg, ...)')
-        output.append('    hlt')
-        output.append('}')
-        return
 
 
     # Emit argument local variables
@@ -115,66 +121,78 @@ def emit_func(ast: Function, output: list[str]):
             raise Exception('Unexpected ty in params')
 
     # Emit local variables
+    var_types = {}
     for statement in ast.statements:
-        if isinstance(statement.variable, StatementVariable):
-            # Assume no nested variables for now
-            # Assume that UInt is the only valid type
-            if statement.variable.type == None:
-                continue
-            assert isinstance(statement.variable.type, TyCon) # True if analysis succeeded
-            var_types[statement.variable.name] = statement.variable.type.name
-            if statement.variable.type.name in ['UInt', 'Int', 'StaticCStr']:
-                output.append('    %{}_StackPtr =l alloc8 8'.format(statement.variable.name))
-            elif statement.variable.type.name in ['UInt32', 'Int32', 'Bool']:
-                output.append('    %{}_StackPtr =l alloc4 4'.format(statement.variable.name))
-            elif statement.variable.type.name in struct_types:
+        # Assume no nested variables for now
+        # Assume that UInt is the only valid type
+        if isinstance(statement, AssignmentStatement) and statement.init:
+            assert isinstance(statement.lh_expr.type, TyCon) # True if analysis succeeded
+            var_types[statement.lh_expr.name] = statement.lh_expr.type.name
+            if statement.lh_expr.type.name in ['UInt', 'Int', 'StaticCStr']:
+                output.append('    %{}_StackPtr =l alloc8 8'.format(statement.lh_expr.name))
+            elif statement.lh_expr.type.name in ['UInt32', 'Int32', 'Bool']:
+                output.append('    %{}_StackPtr =l alloc4 4'.format(statement.lh_expr.name))
+            elif statement.lh_expr.type.name in struct_types:
                 # Output a stack ptr with custom allocation size for struct
-                struct_ty_name = statement.variable.type.name 
+                struct_ty_name = statement.lh_expr.type.name 
                 assert struct_ty_name in struct_types
                 struct_info = struct_types[struct_ty_name]
                 if struct_info.alignment == 4:
-                    output.append('    %{}_StackPtr =l alloc4 {}'.format(statement.variable.name, struct_info.size))
+                    output.append('    %{}_StackPtr =l alloc4 {}'.format(statement.lh_expr.name, struct_info.size))
                 elif struct_info.alignment == 8:
-                    output.append('    %{}_StackPtr =l alloc8 {}'.format(statement.variable.name, struct_info.size))
+                    output.append('    %{}_StackPtr =l alloc8 {}'.format(statement.lh_expr.name, struct_info.size))
                 else:
                     raise Exception('unexpected alignment')
             else:
-                print(statement.variable)
+                print(statement.lh_expr)
                 raise Exception('unsupported emission type')
 
     emit_statement_list(ast.statements, output)
 
+    output.append('@fn_end')
+
     # Inject a return if we don't return anything
     if ast.ty.name == 'Void':
         output.append('    ret')
+    else:
+        output.append('    ret %tmp_ret')
     output.append('}')
 
-
-
-
 # Emit Statements in a block
-def emit_statement_list(statements: list[Statement], output):
+def emit_statement_list(statements: StatementList, output):
     for statement in statements:
-        tmp = emit_expr(statement.expr, output)
-        if isinstance(statement.variable, StatementVariable):
+        if isinstance(statement, AssignmentStatement):
+            tmp = emit_expr(statement.rh_expr, output)
+            # Check for never type
+            rh_expr_ty = statement.rh_expr.type # type: ignore
+            assert isinstance(rh_expr_ty, TyCon)
+            if rh_expr_ty.name == 'Never':
+                # Stop emitting statements for this list
+                break
+
             # Store the final expression value into the assigned variable
-            ty_name = var_types[statement.variable.name]
+            ty_name = var_types[statement.lh_expr.name]
             if ty_name in ['UInt', 'Int', 'StaticCStr']:
-                output.append('    storel {}, %{}_StackPtr'.format(tmp, statement.variable.name))
+                output.append('    storel {}, %{}_StackPtr'.format(tmp, statement.lh_expr.name))
             elif ty_name in ['UInt32', 'Int32', 'Bool']:
-                output.append('    storew {}, %{}_StackPtr'.format(tmp, statement.variable.name))
+                output.append('    storew {}, %{}_StackPtr'.format(tmp, statement.lh_expr.name))
             elif ty_name in struct_types:
                 # Copy pointer from expression
-                output.append('    %{}_StackPtr =l copy {}'.format(statement.variable.name, tmp))
+                output.append('    %{}_StackPtr =l copy {}'.format(statement.lh_expr.name, tmp))
             else:
                 raise Exception('unhandled ty')
-        elif isinstance(statement.variable, Return):
-            output.append('    ret {}'.format(tmp))
-        elif statement.variable == None:
-            # Do nothing
-            pass
+        elif isinstance(statement, Expr):
+            # discard temp
+            _ = emit_expr(statement, output)
+
+            # Do not continue emitting statements if never
+            expr_ty = statement.type # type: ignore
+            assert isinstance(expr_ty, TyCon)
+            if expr_ty.name == 'Never':
+                break
         else:
-            raise Exception('unhandled variable type')
+            print(statement)
+            raise Exception('unhandled ty')
 
         
 # Make an anonymous temporary
@@ -206,10 +224,16 @@ NUMERIC_TYPES = [
 ]
 
 def emit_expr(node, output: list[str]) -> str:
-    if isinstance(node, BinOp):
+    if isinstance(node, Block):
+        assert node.type == TyCon('Void') or node.type == TyCon('Never')
+        emit_statement_list(node.statements, output)
+        # TODO handle non-void
+        return node.type.name # type: ignore
+    elif isinstance(node, BinOp):
         numeric_operands = node.left.type.name in NUMERIC_TYPES and node.right.type.name in NUMERIC_TYPES # type: ignore
         bool_operands = node.left.type.name == 'Bool' and node.right.type.name == 'Bool' # type: ignore
 
+        # Map node operator to qbe operator
         qbe_op = None
         if node.op == '+':
             qbe_op = 'add'
@@ -235,9 +259,17 @@ def emit_expr(node, output: list[str]) -> str:
 
         ty_name = node.type.name # type: ignore
 
+        # Output operand expression instructions
+        # Early return if expression value is never
         lh_expr = emit_expr(node.left, output)
-        rh_expr = emit_expr(node.right, output)
+        if node.left.type.name == 'Never': # type: ignore
+            return 'Never'
 
+        rh_expr = emit_expr(node.right, output)
+        if node.left.right.name == 'Never': # type: ignore
+            return 'Never'
+
+        # Output instruction for binary operation
         anon_id = make_anon()
 
         if ty_name in ['UInt', 'Int']:
@@ -260,14 +292,44 @@ def emit_expr(node, output: list[str]) -> str:
 
         return '$staticCStr_i' + str(make_static_cstr(node.value))
 
+    elif isinstance(node, Return):
+        if node.expr != None:
+            tmp = emit_expr(node.expr, output)
+            expr_ty = node.expr.type # type: ignore
+            assert isinstance(expr_ty, TyCon)
+            if expr_ty.name == 'Never':
+                # Early return if expression is never
+                return 'Never'
+            elif expr_ty.name in ['UInt', 'Int', 'StaticCStr']:
+                output.append('    %tmp_ret =l copy {}'.format(tmp))
+            elif expr_ty.name in ['UInt32', 'Int32', 'Bool']:
+                output.append('    %tmp_ret =w copy {}'.format(tmp))
+            elif expr_ty.name in ['Void']:
+                # do nothing
+                pass
+            else:
+                raise Exception('unhandled return type')
+            output.append('    jmp @fn_end')
+            return 'Never'
+        else:
+            output.append('    jmp @fn_end')
+            return 'Never'
+
     elif isinstance(node, Number):
         assert node.type.name in ['UInt', 'Int', 'UInt32'] # type: ignore
         ty_name = node.type.name # type: ignore
         return str(node.value)
     elif isinstance(node, Group):
-        raise Exception('unhandled expression')
+        # No need to return early if inner expression is Never
+        # We don't do any extra instructions for Group
+        return emit_expr(node.value, output)
     elif isinstance(node, IdExpr):
         ty_name = node.type.name # type: ignore
+
+        # We should never need to emit an ID expression
+        # if it is never
+        assert ty_name != 'Never'
+
         if ty_name in ['UInt', 'Int', 'StaticCStr']:
             anon_id = make_anon()
             output.append('    %anon_i{} =l loadl %{}_StackPtr'.format(anon_id, node.value))
@@ -282,11 +344,16 @@ def emit_expr(node, output: list[str]) -> str:
             print(node)
             raise Exception('unhandled type')
     elif isinstance(node, IfExpr):
-        assert node.condition.type.name == 'Bool' # type: ignore
-
-        label_id = make_label_id()
+        assert node.condition.type.name in ['Bool', 'Never'] # type: ignore
 
         condition = emit_expr(node.condition, output)
+
+        # Do not want to emit rest of if expression when condition is never
+        if node.condition.type.name == 'Never': # type: ignore
+            return 'Never'
+
+        # id for emitting jump labels in if expression
+        label_id = make_label_id()
 
         if node.else_block != None:
             output.append('    jnz {}, @if_i{}, @else_i{}'.format(condition, label_id, label_id))
@@ -305,7 +372,6 @@ def emit_expr(node, output: list[str]) -> str:
         # TODO handle non void case
         return 'Void'
     elif isinstance(node, Call):
-        anon_id = make_anon()
         ty_name = node.type.name # type: ignore
 
         # Emit for each call expression
@@ -315,7 +381,11 @@ def emit_expr(node, output: list[str]) -> str:
             input_ty_name = input.type.name # type: ignore
 
             call_ty = None
-            if input_ty_name in ['UInt', 'Int', 'StaticCStr']:
+            if input_ty_name in ['Never']:
+                # Do not emit rest of expressions and call instruction
+                # if expression is never
+                return 'Never'
+            elif input_ty_name in ['UInt', 'Int', 'StaticCStr']:
                 call_ty = 'l'
             elif input_ty_name in ['UInt32', 'Int32', 'Bool']:
                 call_ty = 'w'
@@ -328,20 +398,77 @@ def emit_expr(node, output: list[str]) -> str:
         args_emission = ', '.join(input_emissions)
 
         # Output function call
-        if ty_name in ['UInt', 'Int', 'Void']:
+        if node.name == 'panic':
+            # Print message and set panic flag
+            # overload function call for panics
+            output.append('    call $printf({}, ...)'.format(args_emission))
+            output.append('    storew 1, $panicFlag')
+            output.append('    jmp @fn_end')
+
+            return 'Never'
+        elif ty_name in ['UInt', 'Int']:
+            anon_id = make_anon()
             output.append('    %anon_i{} =l call ${}({})'.format(anon_id, node.name, args_emission))
+
+            # Jump to function end if panic flag set
+            panic_flag_val_id = make_anon()
+            output.append('    %anon_i{} =w loadw $panicFlag'.format(panic_flag_val_id))
+            label_id = make_label_id()
+            output.append('    jnz %anon_i{}, @fn_end, @no_panic_i{}'.format(panic_flag_val_id, label_id))
+            output.append('@no_panic_i{}'.format(label_id))
+
+            return '%anon_i{}'.format(anon_id)
         elif ty_name in ['UInt32', 'Int32']:
+            anon_id = make_anon()
             output.append('    %anon_i{} =w call ${}({})'.format(anon_id, node.name, args_emission))
+
+            # Jump to function end if panic flag set
+            panic_flag_val_id = make_anon()
+            output.append('    %anon_i{} =w loadw $panicFlag'.format(panic_flag_val_id))
+            label_id = make_label_id()
+            output.append('    jnz %anon_i{}, @fn_end, @no_panic_i{}'.format(panic_flag_val_id, label_id))
+            output.append('@no_panic_i{}'.format(label_id))
+
+            return '%anon_i{}'.format(anon_id)
+        elif ty_name in ['Void', 'Never']:
+            # Do not store any output from the function call
+            output.append('    call ${}({})'.format(node.name, args_emission))
+
+            # Jump to function end if panic flag set
+            panic_flag_val_id = make_anon()
+            output.append('    %anon_i{} =w loadw $panicFlag'.format(panic_flag_val_id))
+            label_id = make_label_id()
+            output.append('    jnz %anon_i{}, @fn_end, @no_panic_i{}'.format(panic_flag_val_id, label_id))
+            output.append('@no_panic_i{}'.format(label_id))
+
+            return ty_name
         else:
             print('ty: ' + str(ty_name))
             raise Exception('unexepected call type')
 
-        return '%anon_i{}'.format(anon_id)
     elif isinstance(node, StructInit):
         assert isinstance(node.type, TyCon)
-        output_tmp = make_anon()
+
+        # Maps the field name 
+        # to the value for initialization.
+        # We defer this to handle the never case
+        field_value_tmp_map: dict[str, str] = {}
+
+        # Emit expressions
+        for item in node.field_assign_list:
+            (field_name, assignment_expr) = item
+            field_value_tmp = emit_expr(assignment_expr, output)
+
+            # Early return when never.
+            # The following expressions should not be processed.
+            if assignment_expr.type.name == 'Never': # type: ignore
+                return 'Never'
+
+            field_value_tmp_map[field_name] = field_value_tmp
 
         struct_ty_name = node.type.name
+
+        output_tmp = make_anon()
 
         # Allocate space for structure
         assert struct_ty_name in struct_types
@@ -353,10 +480,11 @@ def emit_expr(node, output: list[str]) -> str:
         else:
             raise Exception('unexpected alignment')
 
-        # Output per field assignment
+        # Write to field addresses
         for item in node.field_assign_list:
-            (field_name, assignment_expr) = item
-            field_value_tmp = emit_expr(assignment_expr, output)
+            (field_name, _) = item
+            field_value_tmp = field_value_tmp_map[field_name]
+
             field_address_tmp_id = make_anon()
 
             assert field_name in struct_info.fields
@@ -379,31 +507,43 @@ def emit_expr(node, output: list[str]) -> str:
         assert isinstance(node.type, TyCon)
         assert isinstance(node.left.type, TyCon) # type: ignore
         lh_ty_name = node.left.type.name # type: ignore
-
-        assert lh_ty_name in struct_types
-        struct_info = struct_types[lh_ty_name]
-
-        # Retrieve the field offset
-        assert node.field in struct_info.fields
-        (_, field_offset) = struct_info.fields[node.field]
-
-        # if type is struct, this tmp will be a struct pointer
         lh_expr_tmp = emit_expr(node.left, output)
 
-        # Obtain address of field
-        field_address_tmp_id = make_anon()
-        output.append('    %anon_i{} =l add {}, {}'.format(field_address_tmp_id, lh_expr_tmp, field_offset))
+        if isinstance(node.right, IdExpr):
+            # right-hand expression should not be Never
+            # We should have early returned at this point
 
-        field_val_tmp_id = make_anon()
-        # Load value into new temporary
-        if node.type.name in ['UInt', 'Int']:
-            output.append('    %anon_i{} =l loadl %anon_i{}'.format(field_val_tmp_id, field_address_tmp_id))
-        elif node.type.name in ['UInt32', 'Int32', 'Bool']:
-            output.append('    %anon_i{} =w loadw %anon_i{}'.format(field_val_tmp_id, field_address_tmp_id))
+            rh_field_name = node.right.value
+            assert lh_ty_name in struct_types
+            struct_info = struct_types[lh_ty_name]
+
+            # Retrieve the field offset
+            assert rh_field_name in struct_info.fields
+            (_, field_offset) = struct_info.fields[rh_field_name]
+
+            # if type is struct, the lh expression temporary will be a struct pointer
+
+            # Obtain address of field
+            field_address_tmp_id = make_anon()
+            output.append('    %anon_i{} =l add {}, {}'.format(field_address_tmp_id, lh_expr_tmp, field_offset))
+
+            field_val_tmp_id = make_anon()
+            # Load value into new temporary
+            if node.type.name in ['UInt', 'Int']:
+                output.append('    %anon_i{} =l loadl %anon_i{}'.format(field_val_tmp_id, field_address_tmp_id))
+            elif node.type.name in ['UInt32', 'Int32', 'Bool']:
+                output.append('    %anon_i{} =w loadw %anon_i{}'.format(field_val_tmp_id, field_address_tmp_id))
+            else:
+                raise Exception('unexected field access type')
+
+            return '%anon_i{}'.format(field_val_tmp_id)
+        elif isinstance(node.right, Call):
+            # remember to handle never type
+            raise Exception('Methods not supported at this time')
         else:
-            raise Exception('unexected field access type')
+            raise Exception('bad rh expr type in dot operator')
 
-        return '%anon_i{}'.format(field_val_tmp_id)
+        
 
 
         

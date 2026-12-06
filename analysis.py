@@ -1,80 +1,101 @@
+from dataclasses import dataclass
 import typing
 
-from lang_yacc import Bool, Call, DotOp, ElseBlock, Expr, LangFile, IfExpr, LangStruct, Statement, StatementVariable, String, StructInit, TyVar, BinOp, Number, Group, TyCon, Ty, Function, IdExpr
+from lang_yacc import AssignmentStatement, Block, Bool, Call, DotOp, ElseBlock, Expr, LangFile, IfExpr, LangStruct, Return, StatementList, StatementVariable, String, StructInit, TyVar, BinOp, Number, Group, TyCon, Ty, Function, IdExpr
 
-def print_ast(node, depth: int):
-    pre_txt = '- ' * depth
-    if isinstance(node, LangFile):
-        print(pre_txt + 'File')
-        for definition in node.definitions:
-            print_ast(definition, depth + 1)
-    elif isinstance(node, LangStruct):
-        print(pre_txt + 'Struct {}'.format(node.name))
-        for field in node.items:
-            (field_name, field_ty) = field
-            print(pre_txt + '- ' + field_name + ': ' + field_ty.name)
-    elif isinstance(node, Function):
-        print(pre_txt + 'Function "{}", {}'.format(node.name, node.ty))
+@dataclass
+class FnMeta:
+    return_ty: TyCon
+    params: list[TyCon]
 
-        for statement in node.statements:
-            print_ast(statement, depth + 1)
-    elif isinstance(node, Statement):
-        print(pre_txt + 'Statement with {}'.format(node.variable))
-        print_ast(node.expr, depth + 1)
-    elif isinstance(node, Bool):
-        print(pre_txt + str(node))
-    elif isinstance(node, String):
-        print(pre_txt + str(node))
-    elif isinstance(node, Number):
-        print(pre_txt + str(node))
-    elif isinstance(node, DotOp):
-        print(pre_txt + 'DotOp of ' + node.field + ' ' + str(node.type))
-        print_ast(node.left, depth + 1)
-    elif isinstance(node, BinOp):
-        print(pre_txt + 'BinOp {} of {}'.format(node.op, node.type))
-        print_ast(node.left, depth + 1)
-        print_ast(node.right, depth + 1)
-    elif isinstance(node, IdExpr):
-        print(pre_txt + str(node))
-    elif isinstance(node, IfExpr):
-        print(pre_txt + 'If ' + str(node.type))
-        print(pre_txt + 'condition:')
-        print_ast(node.condition, depth + 1)
-        print(pre_txt + 'statements:')
-        for statement in node.if_block_statements:
-            print_ast(statement, depth + 1)
-        if node.else_block != None:
-            print(pre_txt + 'else statements:')
-            for statement in node.else_block.else_block:
-                print_ast(statement, depth + 1)
-    elif isinstance(node, StructInit):
-        print(pre_txt + 'StructInit of')
-        print_ast(node.name, depth)
-        for item in node.field_assign_list:
-            (field_id, expr) = item
-            print(pre_txt + '- field ' + field_id)
-            print_ast(expr, depth + 1)
-    elif isinstance(node, Call):
-        print(pre_txt + 'call ' + node.name)
-        for expr in node.inputs:
-            print_ast(expr, depth + 1)
-    else:
-        print('Unexpected node: ' + str(node))
-        raise Exception('unexpected node')
+METHOD_TABLE: dict[str, dict[str, FnMeta]] = {
+    'UInt': {
+        'divCeil': FnMeta(TyCon('UInt'), [TyCon('UInt')])
+    },
+    'Int': {
+        'divCeil': FnMeta(TyCon('Int'), [TyCon('Int')])
+    },
+}
+
+errors = []
+
+class TypeResolver:
+    substitutions: dict[int, Ty]
+
+    def __init__(self):
+        self.substitutions = {}
+
+    def unify(self, left: Ty, right: Ty):
+        global errors
+        if isinstance(left, TyCon) and isinstance(right, TyCon):
+            # Invalid constraint
+            if left.name != right.name:
+                errors.append('Types are not the same: {} {}'.format(left.name, right.name))
+        elif isinstance(left, TyVar) and isinstance(right, TyVar) and left.id == right.id:
+            # Do Nothing, constraint is A = A
+            pass
+        elif isinstance(right, TyVar):
+            right_subst = self.substitutions.get(right.id)
+            if right_subst != None:
+                self.unify(left, right_subst)
+            
+            # TODO handle generics occurs in check here
+
+            self.substitutions[right.id] = left
+        elif isinstance(left, TyVar):
+            left_subst = self.substitutions.get(left.id)
+            if left_subst != None:
+                self.unify(right, left_subst)
+            
+            # TODO handle generics occurs in check here
+
+            self.substitutions[left.id] = right
+        else:
+            print('Constraint: ', (left, right))
+            raise Exception('unhandled constraint case')
+
+    def get_base_type(self, ty: Ty) -> Ty:
+        if type(ty) is TyCon:
+            return ty
+        elif type(ty) is TyVar:
+            subst = self.substitutions.get(ty.id)
+            if subst != None:
+                return self.get_base_type(subst)
+            else:
+                return ty
+        else:
+            print(ty)
+            raise Exception('unhandled variant of Ty')
+
+@dataclass
+class FuncMeta:
+    name: str
+    return_ty: TyCon
+    params: list[tuple[str, TyCon]]
 
 def analyze(ast: LangFile):
+
     # create type and func table
-    func_table: dict[str, Function] = {}
+    func_table: dict[str, FuncMeta] = {}
     struct_table: dict[str, LangStruct] = {}
     for definition in ast.definitions:
         if isinstance(definition, Function):
             if definition.name in func_table:
                 raise Exception('func duplicate found')
-            func_table[definition.name] = definition
+            func_table[definition.name] = FuncMeta(
+                definition.name, definition.ty, definition.params
+            )
         elif isinstance(definition, LangStruct):
             if definition.name in struct_table:
                 raise Exception('func duplicate found')
             struct_table[definition.name] = definition
+
+    # Inject panic function meta
+    func_table['panic'] = FuncMeta(
+        'panic',
+        TyCon('Never'),
+        [('msg', TyCon('StaticCStr'))]
+    )
 
     # analyze each function separately
     for definition in ast.definitions:
@@ -83,14 +104,15 @@ def analyze(ast: LangFile):
 
     # TODO analyze structs
 
-def analyze_fn(ast: Function, func_table: dict[str, Function], struct_table: dict[str, LangStruct]):
+def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dict[str, LangStruct]):
+    global errors
 
-    constraints: list[tuple[Ty, Ty]] = []
-    substitutions = {}
+    resolver = TypeResolver()
+
     default_constraints = []
 
     # Constraints processed from the dot operator
-    dot_op_constraints: list[tuple[IdExpr, TyVar, str]] = []
+    dot_op_constraints: list[tuple[Expr, TyVar, Expr]] = []
 
     # Map variable name to type variable
     function_vars = {}
@@ -106,7 +128,7 @@ def analyze_fn(ast: Function, func_table: dict[str, Function], struct_table: dic
 
         # TODO add a constraint here between default value and var type
 
-        constraints.append((ty, function_vars[var_name]))
+        resolver.unify(ty, function_vars[var_name])
 
     # Initialize type inference metadata
     def traverse(node):
@@ -114,29 +136,60 @@ def analyze_fn(ast: Function, func_table: dict[str, Function], struct_table: dic
         if isinstance(node, Function):
             for statement in node.statements:
                 traverse(statement)
-        elif isinstance(node, Statement):
-            if isinstance(node.variable, StatementVariable):
-                var_name = node.variable.name
-                if function_vars.get(var_name) == None:
-                    function_vars[var_name] = TyVar()
+        elif isinstance(node, Return):
+            # return expression must match type of function's return type
+            if node.expr != None:
+                resolver.unify(node.expr.type, ast.ty) # type: ignore
+                traverse(node.expr)
+            else:
+                resolver.unify(ast.ty, TyCon('Void'))
+        elif isinstance(node, AssignmentStatement):
+            var_name = node.lh_expr.name
 
-                constraints.append((function_vars[var_name], node.expr.type)) # type: ignore
+            # Add variable to function variable table
+            # TODO use init param to check
+            # if this statement initializes the variable
+            if function_vars.get(var_name) == None:
+                function_vars[var_name] = TyVar()
+            resolver.unify(function_vars[var_name], node.rh_expr.type) # type: ignore
 
-                if node.variable.type != None:
-                    constraints.append((node.variable.type, function_vars[var_name]))
+            # Check explicit type declaration
+            if node.lh_expr.type != None:
+                resolver.unify(node.lh_expr.type, function_vars[var_name])
 
-            traverse(node.expr)
+            traverse(node.rh_expr)
+
+            # Coerce current type to Never if right-hand is 
+            # rh_expr_ty = resolver.get_base_type(node.rh_expr.type) # type: ignore
+            # if isinstance(rh_expr_ty, TyCon) and rh_expr_ty.name == 'Never':
+                # node.type = TyCon('Never')
         elif isinstance(node, DotOp):
-            # Don't allow recursive dot ops for now
-            # treat left node like regular node
-            assert isinstance(node.left, IdExpr)
-            traverse(node.left)
+            assert isinstance(node.right, IdExpr) or isinstance(node.right, Call)
             assert isinstance(node.type, TyVar)
-            dot_op_constraints.append((node.left, node.type, node.field))
+
+            traverse(node.left)
+
+            # Defer the dot op constraints
+            if isinstance(node.right, IdExpr):
+                dot_op_constraints.append((node.left, node.type, node.right))
+            elif isinstance(node.right, Call):
+                dot_op_constraints.append((node.left, node.type, node.right))
+                # Still traverse call's parameters
+                for input in node.right.inputs:
+                    traverse(input)
+            else:
+                errors.append('Unsupported righthand expression for dot operator')
+
+
+
+            # if isinstance(node.right, Call) and node.right.name == 'as':
+                # TODO make this more robust
+                # assert len(node.right.inputs) == 1
+                # as_default_constraints.append((node.left.type, node.right.inputs[0].type)) # type: ignore
             
         elif isinstance(node, BinOp):
-            constraints.append((node.type, node.left.type)) # type: ignore
-            constraints.append((node.type, node.right.type)) # type: ignore
+            resolver.unify(node.type, node.left.type) # type: ignore
+            resolver.unify(node.type, node.right.type) # type: ignore
             traverse(node.left)
             traverse(node.right)
         elif isinstance(node, String):
@@ -147,19 +200,18 @@ def analyze_fn(ast: Function, func_table: dict[str, Function], struct_table: dic
         elif isinstance(node, Bool):
             pass
         elif isinstance(node, Group):
-            constraints.append((node.type, node.value.type)) # type: ignore
+            resolver.unify(node.type, node.value.type) # type: ignore
             traverse(node.value)
         elif isinstance(node, IdExpr):
+            print(node)
             decl_ty = function_vars.get(node.value)
             if decl_ty != None:
-                constraints.append((decl_ty, node.type))
+                unify(decl_ty, node.type) # type: ignore
             else:
                 print(node)
                 raise Exception('Declaration missing')
         elif isinstance(node, IfExpr):
-            # TODO look into whether we can do a constraint
-            # between the condition expression and Bool
-
+            resolver.unify(node.condition.type, TyCon('Bool')) # type: ignore
             traverse(node.condition)
             for statement in node.if_block_statements:
                 traverse(statement)
@@ -176,7 +228,7 @@ def analyze_fn(ast: Function, func_table: dict[str, Function], struct_table: dic
             assert len(func.params) == len(node.inputs)
 
             # return type must match call type
-            constraints.append((node.type, func.ty))
+            resolver.unify(node.type, func.return_ty)
 
             # Iterate through params
             # Apply constraint from inputs to param types
@@ -184,14 +236,14 @@ def analyze_fn(ast: Function, func_table: dict[str, Function], struct_table: dic
                 input_expr = node.inputs[i]
                 (_, param_ty) = func.params[i]
                 traverse(input_expr)
-                constraints.append((input_expr.type, param_ty)) # type: ignore
+                resolver.unify(input_expr.type, param_ty) # type: ignore
         elif isinstance(node, StructInit):
             # Do NOT traverse node name
-            # TODO maybe not have an expression, process this in parsing instead
             assert isinstance(node.name, IdExpr) # TODO output this error
+            # TODO check for struct type after we traverse the assignment statements
 
             # The expression for the struct's name should not be a concrete type
-            constraints.append((node.name.type, TyCon('Identifier')))
+            resolver.unify(node.name.type, TyCon('Identifier'))
 
             struct_name = node.name.value
 
@@ -210,17 +262,21 @@ def analyze_fn(ast: Function, func_table: dict[str, Function], struct_table: dic
             field_defs: dict[str, TyCon] = to_set(retrieved_struct.items)
             field_assignments: dict[str, Expr] = to_set(node.field_assign_list)
             assert field_defs.keys() == field_assignments.keys()
-                
-            constraints.append((node.type, TyCon(struct_name)))
+
+            resolver.unify(node.type, TyCon(struct_name))
 
             # Analyze each assignment
             for item in node.field_assign_list:
                 (field_name, assigned_expr) = item
                 f_def_ty = field_defs[field_name]
                 # assignment type must match struct definition
-                constraints.append((f_def_ty, assigned_expr.type)) # type: ignore
+                resolver.unify(f_def_ty, assigned_expr.type) # type: ignore
                 traverse(assigned_expr)
-
+        elif isinstance(node, Block):
+            # TODO handle non-void blocks (discounting nevers)
+            resolver.unify(node.type, TyCon('Void'))
+            for statement in node.statements:
+                traverse(statement)
         else:
             print('unknown node: ')
             print(node)
@@ -228,85 +284,69 @@ def analyze_fn(ast: Function, func_table: dict[str, Function], struct_table: dic
     
     traverse(ast)
 
-    # print(ast)
+    # Next apply dot operator constraints
+    while len(dot_op_constraints) > 0:
+        item = dot_op_constraints.pop(0)
+        (lh_expr, dot_op_ty, rh_expr) = item
+        lh_expr_base_ty = resolver.get_base_type(lh_expr.type) # type: ignore
+        # The dot op's first item must have its type known by now
+        # This is essential for applying the dot operator
+        if not isinstance(lh_expr_base_ty, TyCon):
+            errors.append('Could not infer type of left-hand operand in dot expression')
+            continue
 
-    errors = []
+        if isinstance(rh_expr, IdExpr):
+            # Treat as struct field
+            dot_op_field_name = rh_expr.value
 
-    # Unify types 
-    def unify(constraint):
-        left = constraint[0]
-        right = constraint[1]
-        left_ty = type(left)
-        right_ty = type(right)
+            struct_def = struct_table[lh_expr_base_ty.name]
 
-        if left_ty is TyCon and right_ty is TyCon:
-            # Invalid constraint
-            if left.name != right.name:
-                errors.append('Types are not the same: {} {}'.format(left.name, right.name))
-        elif left_ty is TyVar and right_ty is TyVar and left.id == right.id:
-            # Do Nothing, constraint is A = A
+            matches = [x for x in struct_def.items if x[0] == dot_op_field_name]
+            assert len(matches) == 1
+            (_, field_def_ty) = matches[0]
+            resolver.unify(dot_op_ty, field_def_ty)
+        elif isinstance(rh_expr, Call):
+            lh_ty_name = lh_expr_base_ty.name
+
+            methods = METHOD_TABLE.get(lh_ty_name)
+            if methods == None:
+                methods = {}
+
+            if rh_expr.name not in methods:
+                errors.append('Method not found for type {}'.format(lh_ty_name))
+                continue
+
+            method_meta = methods[rh_expr.name]
+
+            # return type must match call type
+            resolver.unify(dot_op_ty, method_meta.return_ty)
+
+            if len(rh_expr.inputs) != len(method_meta.params):
+                errors.append('Unexpected number of arguments for method {}'.format(rh_expr.name))
+                continue
+
+            # Iterate through params
+            # Apply constraint from inputs to param types
+            for i in range(len(rh_expr.inputs)):
+                input_expr = rh_expr.inputs[i]
+                param_ty = method_meta.params[i]
+                unify(input_expr.type, param_ty) # type: ignore
+
+            # assert len(rh_expr.inputs) == 1
+            # assert isinstance(rh_expr.inputs[0], IdExpr)
+            # assert rh_expr.inputs[0].value in ['UInt', 'UInt32', 'Int', 'Int32']
+            # if rh_expr.name == 'as':
+            #     unify((dot_op_ty, TyCon(rh_expr.inputs[0].value)))
+            # else:
+            #     raise Exception('TODO method call syntax')
             pass
-        elif right_ty is TyVar:
-            right_subst = substitutions.get(right.id)
-            if right_subst != None:
-                unify((left, right_subst))
-            
-            # TODO handle generics occurs in check here
-
-            substitutions[right.id] = left
-        elif left_ty is TyVar:
-            left_subst = substitutions.get(left.id)
-            if left_subst != None:
-                unify((right, left_subst))
-            
-            # TODO handle generics occurs in check here
-
-            substitutions[left.id] = right
         else:
-            print('Constraint: ', constraint)
-            raise Exception('unhandled constraint case')
-
-    # print('CONSTRAINTS')
-    # print(constraints)
-
-    # Apply base constraints
-    while len(constraints) > 0:
-        item = constraints.pop(0)
-        unify(item)
-
-    # print('SUBSTITUTIONS')
-    # print(substitutions)
-
-    def get_base_type(ty: Ty) -> Ty:
-        if type(ty) is TyCon:
-            return ty
-        elif type(ty) is TyVar:
-            subst = substitutions.get(ty.id)
-            if subst != None:
-                return get_base_type(subst)
-            else:
-                return ty
-        else:
-            raise Exception('unhandled variant of Ty')
+            raise Exception('Invalid right hand expression for dot operator')
 
     # Apply default constraints to type variables that don't map to type constructors
     for (ty_var, ty_con) in default_constraints:
-        if type(get_base_type(ty_var)) is TyVar:
-            unify((ty_var, ty_con))
-
-    # Next apply dot operator constraints
-    for item in dot_op_constraints:
-        (lh_expr, dot_op_ty, dot_op_field_name) = item
-        lh_expr_base_ty = get_base_type(lh_expr.type)
-        # The dot op's first item must have its type known by now
-        # This is essential for applying the dot operator
-        assert isinstance(lh_expr_base_ty, TyCon)
-        struct_def = struct_table[lh_expr_base_ty.name]
-
-        matches = [x for x in struct_def.items if x[0] == dot_op_field_name]
-        assert len(matches) == 1
-        (_, field_def_ty) = matches[0]
-        unify((dot_op_ty, field_def_ty))
+        if type(resolver.get_base_type(ty_var)) is TyVar:
+            resolver.unify(ty_var, ty_con)
 
     # Report errors
     if len(errors) > 0:
@@ -321,34 +361,37 @@ def analyze_fn(ast: Function, func_table: dict[str, Function], struct_table: dic
         if isinstance(node, Function):
             for statement in node.statements:
                 traverse_replace_concrete(statement)
-        elif isinstance(node, Statement):
-            if isinstance(node.variable, StatementVariable) and node.variable.type != None:
-                node.variable.type = get_base_type(node.variable.type)
-                assert isinstance(node.variable.type, TyCon)
-            traverse_replace_concrete(node.expr)
+        elif isinstance(node, Return):
+            if node.expr != None:
+                traverse_replace_concrete(node.expr)
+        elif isinstance(node, AssignmentStatement):
+            if node.lh_expr.type != None:
+                node.lh_expr.type = resolver.get_base_type(node.lh_expr.type)
+                assert isinstance(node.lh_expr.type, TyCon)
+            traverse_replace_concrete(node.rh_expr)
         elif isinstance(node, BinOp):
-            node.type = get_base_type(node.type)
+            node.type = resolver.get_base_type(node.type)
             assert isinstance(node.type, TyCon)
             traverse_replace_concrete(node.left)
             traverse_replace_concrete(node.right)
         elif isinstance(node, Number):
-            node.type = get_base_type(node.type)
+            node.type = resolver.get_base_type(node.type)
             assert isinstance(node.type, TyCon)
         elif isinstance(node, Bool):
             pass
         elif isinstance(node, String):
             pass
         elif isinstance(node, Group):
-            node.type = get_base_type(node.type)
+            node.type = resolver.get_base_type(node.type)
             assert isinstance(node.type, TyCon)
             traverse_replace_concrete(node.value)
         elif isinstance(node, IdExpr):
-            node.type = get_base_type(node.type)
+            node.type = resolver.get_base_type(node.type)
             assert isinstance(node.type, TyCon)
         elif isinstance(node, IfExpr):
-            # TODO look into whether we can do a constraint
-            # between the condition expression and Bool
-            node.type = get_base_type(node.type)
+            # TODO handle never expression
+
+            node.type = resolver.get_base_type(node.type)
             # TODO handle non void cases
             node.type = TyCon('Void')
             assert isinstance(node.type, TyCon)
@@ -363,7 +406,7 @@ def analyze_fn(ast: Function, func_table: dict[str, Function], struct_table: dic
             for statement in node.else_block:
                 traverse_replace_concrete(statement)
         elif isinstance(node, Call):
-            node.type = get_base_type(node.type)
+            node.type = resolver.get_base_type(node.type)
             assert isinstance(node.type, TyCon)
             for input_expr in node.inputs:
                 traverse_replace_concrete(input_expr)
@@ -373,7 +416,7 @@ def analyze_fn(ast: Function, func_table: dict[str, Function], struct_table: dic
                 (_, assign_expr) = item
                 traverse_replace_concrete(assign_expr)
 
-            node.type = get_base_type(node.type)
+            node.type = resolver.get_base_type(node.type)
             assert isinstance(node.type, TyCon)
 
             # TODO handle non IdExpr
@@ -381,8 +424,13 @@ def analyze_fn(ast: Function, func_table: dict[str, Function], struct_table: dic
             node.name.type = TyCon('Identifier')
         elif isinstance(node, DotOp):
             traverse_replace_concrete(node.left)
-            node.type = get_base_type(node.type)
+            node.type = resolver.get_base_type(node.type)
             assert isinstance(node.type, TyCon)
+        elif isinstance(node, Block):
+            node.type = resolver.get_base_type(node.type)
+            assert isinstance(node.type, TyCon)
+            for statement in node.statements:
+                traverse_replace_concrete(statement)
         else:
             print('unknown node: ')
             print(node)
@@ -390,3 +438,62 @@ def analyze_fn(ast: Function, func_table: dict[str, Function], struct_table: dic
 
     # This should not fail as long as no errors have been encountered yet
     traverse_replace_concrete(ast)
+
+    def any_never(statement_list: StatementList) -> bool:
+        for statement in statement_list:
+            # Return true on first item found
+            if isinstance(statement, AssignmentStatement):
+                if propagate_never(statement.rh_expr):
+                    return True
+            else:
+                if propagate_never(statement):
+                    return True
+
+        return False
+
+
+    def propagate_never(node) -> bool:
+        if isinstance(node, Function):
+            val = any_never(node.statements)
+            return val
+        elif isinstance(node, Group):
+            val = propagate_never(node.value)
+            if val:
+                node.type = TyCon('Never')
+            return val
+        elif isinstance(node, Block):
+            val = any_never(node.statements)
+            if val:
+                node.type = TyCon('Never')
+            return val
+        elif isinstance(node, Return):
+            return True
+        elif isinstance(node, String):
+            return False
+        elif isinstance(node, Number):
+            return False
+        elif isinstance(node, Call):
+            val = False
+            for expr in node.inputs:
+                if propagate_never(expr):
+                    val = True
+                    break
+            if val:
+                node.type = TyCon('Never')
+
+            # The function itself may return Never.
+            # It does not necessarily need to be the arguments
+            # that cause the Never
+            if node.type.name == 'Never': # type: ignore
+                return True
+            else:
+                return False
+        else:
+            print(node)
+            raise Exception('Unhandled coercision')
+
+    func_statement_never = propagate_never(ast)
+    if ast.ty.name != 'Void':
+        if not func_statement_never:
+            print(ast)
+        assert func_statement_never

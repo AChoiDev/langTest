@@ -1,5 +1,6 @@
 
 import ply.yacc as yacc
+from dataclasses import dataclass
 
 # Get the token map from the lexer.  This is required.
 from lang_lex import tokens
@@ -17,13 +18,13 @@ precedence = (
 )
 
 
-from dataclasses import dataclass
 
 class Expr: pass
 
 class Ty: pass
 
-type_count = 0
+type_count = 10
+
 
 @dataclass
 class TyVar(Ty):
@@ -50,7 +51,7 @@ class BinOp(Expr):
 @dataclass
 class DotOp(Expr):
     left: Expr
-    field: str
+    right: Expr
     type: Ty
 
 @dataclass
@@ -66,7 +67,7 @@ class IdExpr(Expr):
 
 @dataclass
 class Group(Expr):
-    value: str
+    value: Expr
     type: Ty
 
 @dataclass
@@ -90,25 +91,39 @@ class StatementVariable:
     type: Ty | None
 
 @dataclass
-class Return:
-    pass
+class AssignmentStatement:
+    lh_expr: StatementVariable
+    rh_expr: Expr
+    init: bool
 
 @dataclass
-class Statement:
-    expr: Expr
-    variable: Return | StatementVariable | None
+class Return(Expr):
+    expr: Expr | None
+    type: TyCon
+
+@dataclass
+class Block:
+    statements: StatementList
+    type: Ty
+
+def p_block(p):
+    'expression : L_CURLY statement_list R_CURLY'
+    p[0] = Block(p[2], TyVar())
+def p_empty_block(p):
+    'expression : L_CURLY R_CURLY'
+    p[0] = Block([], TyCon('Void'))
 
 def p_infer_assignment_statement(p):
-    '''statement : ID COLON EQUAL expression SEMICOLON'''
-    p[0] = Statement(p[4], StatementVariable(p[1], TyVar()))
+    'statement : ID COLON EQUAL expression SEMICOLON'
+    p[0] = AssignmentStatement(StatementVariable(p[1], TyVar()), p[4], True)
 
 def p_assignment_statement(p):
-    '''statement : ID COLON ID EQUAL expression SEMICOLON'''
-    p[0] = Statement(p[5], StatementVariable(p[1], TyCon(p[3])))
+    'statement : ID COLON ID EQUAL expression SEMICOLON'
+    p[0] = AssignmentStatement(StatementVariable(p[1], TyCon(p[3])), p[5], True)
 
 def p_reassignment_statement(p):
-    '''statement : ID EQUAL expression SEMICOLON'''
-    p[0] = Statement(p[3], StatementVariable(p[1], None))
+    'statement : ID EQUAL expression SEMICOLON'
+    p[0] = AssignmentStatement(StatementVariable(p[1], TyVar()), p[3], False)
 
 def p_expr_bang(p):
     'expression : BANG expression'
@@ -143,16 +158,16 @@ def p_binary_expression(p):
 
     if p[2] == '.':
         rh = p[3]
-        assert isinstance(rh, IdExpr)
-        # Absorb IdExpr into the DotOp
-        p[0] = DotOp(p[1], rh.value, rh.type)
+        rh.type = TyCon('Dot Identifier')
+
+        p[0] = DotOp(p[1], rh, TyVar())
     else:
         p[0] = BinOp(p[1], p[3], p[2], TyVar())
 
 def p_expr_num(p):
     'expression : NUMBER'
-    # TODO add type identifier to number literal
-    p[0] = Number(p[1], TyVar())
+    ty = TyVar()
+    p[0] = Number(p[1], ty)
 
 def p_expr_str(p):
     'expression : STRING'
@@ -182,11 +197,11 @@ def p_factor_expr(p):
     'expression : L_PAREN expression R_PAREN'
     p[0] = Group(p[2], TyVar())
 
-
+type StatementList = list[AssignmentStatement | Expr]
 
 @dataclass
 class ElseBlock:
-    else_block: list[Statement]
+    else_block: StatementList
     # TODO handle type variable for else block
 
 def p_else_block(p):
@@ -203,7 +218,7 @@ def p_else_block(p):
 @dataclass
 class IfExpr(Expr):
     condition: Expr
-    if_block_statements: list[Statement]
+    if_block_statements: StatementList
     else_block: ElseBlock | None
     type: Ty
 
@@ -230,13 +245,18 @@ def p_if_expr(p):
         raise Exception("Unexpected length of tokens")
 
 
+
 def p_return_statement(p):
-    'statement : KEY_return expression SEMICOLON'
-    p[0] = Statement(p[2], Return())
+    'expression : KEY_return expression'
+    p[0] = Return(p[2], TyCon('Never'))
+
+def p_return_void_statement(p):
+    'expression : KEY_return'
+    p[0] = Return(None, TyCon('Never'))
 
 def p_expr_statement(p):
     'statement : expression SEMICOLON'
-    p[0] = Statement(p[1], None)
+    p[0] = p[1]
 
 def p_statement_list(p):
     '''statement_list : statement
@@ -267,41 +287,45 @@ def p_param_list_multi(p):
 class Function:
     name: str
     ty: TyCon
-    statements: list[Statement]
+    statements: StatementList
     params: list[tuple[str, TyCon]]
+
+def p_fn_name(p):
+    'fn_name : KEY_fn ID'
+    p[0] = p[2]
 
 # All function permutations
 def p_function_all_none(p):
-    'function : ID KEY_fn L_PAREN R_PAREN L_CURLY R_CURLY SEMICOLON'
+    'function : fn_name L_PAREN R_PAREN L_CURLY R_CURLY SEMICOLON'
     p[0] = Function(p[1], TyCon('Void'), [], [])
 
 def p_function_some_params_none_ret_none_statement(p):
-    'function : ID KEY_fn L_PAREN param_list R_PAREN L_CURLY R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon('Void'), [], p[4])
+    'function : fn_name L_PAREN param_list R_PAREN L_CURLY R_CURLY SEMICOLON'
+    p[0] = Function(p[1], TyCon('Void'), [], p[3])
 
 def p_function_none_params_some_ret_none_statement(p):
-    'function : ID KEY_fn L_PAREN R_PAREN ID L_CURLY R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon(p[5]), [], [])
+    'function : fn_name L_PAREN R_PAREN ID L_CURLY R_CURLY SEMICOLON'
+    p[0] = Function(p[1], TyCon(p[4]), [], [])
 
 def p_function_some_params_some_ret_none_statement(p):
-    'function : ID KEY_fn L_PAREN param_list R_PAREN ID L_CURLY R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon(p[6]), [], p[4])
+    'function : fn_name L_PAREN param_list R_PAREN ID L_CURLY R_CURLY SEMICOLON'
+    p[0] = Function(p[1], TyCon(p[5]), [], p[3])
 
 def p_function_none_params_none_ret_some_statement(p):
-    'function : ID KEY_fn L_PAREN R_PAREN L_CURLY statement_list R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon('Void'), p[6], [])
+    'function : fn_name L_PAREN R_PAREN L_CURLY statement_list R_CURLY SEMICOLON'
+    p[0] = Function(p[1], TyCon('Void'), p[5], [])
 
 def p_function_some_params_none_ret_some_statement(p):
-    'function : ID KEY_fn L_PAREN param_list R_PAREN L_CURLY statement_list R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon('Void'), p[7], p[4])
+    'function : fn_name L_PAREN param_list R_PAREN L_CURLY statement_list R_CURLY SEMICOLON'
+    p[0] = Function(p[1], TyCon('Void'), p[6], p[3])
 
 def p_function_none_params_some_ret_some_statement(p):
-    'function : ID KEY_fn L_PAREN R_PAREN ID L_CURLY statement_list R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon(p[5]), p[7], [])
+    'function : fn_name L_PAREN R_PAREN ID L_CURLY statement_list R_CURLY SEMICOLON'
+    p[0] = Function(p[1], TyCon(p[4]), p[6], [])
 
 def p_function_all_some(p):
-    'function : ID KEY_fn L_PAREN param_list R_PAREN ID L_CURLY statement_list R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon(p[6]), p[8], p[4])
+    'function : fn_name L_PAREN param_list R_PAREN ID L_CURLY statement_list R_CURLY SEMICOLON'
+    p[0] = Function(p[1], TyCon(p[5]), p[7], p[3])
 
 @dataclass
 class LangStruct:
@@ -321,8 +345,8 @@ def p_field_list_single(p):
     p[0] = [p[1]]
 
 def p_struct_def(p):
-    'struct_def : ID KEY_struct L_CURLY field_list R_CURLY SEMICOLON'
-    p[0] = LangStruct(p[1], p[4])
+    'struct_def : KEY_struct ID L_CURLY field_list R_CURLY SEMICOLON'
+    p[0] = LangStruct(p[2], p[4])
 
 def p_field_assign(p):
     'field_assign : ID DOT_EQUAL expression SEMICOLON'
