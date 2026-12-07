@@ -9,16 +9,16 @@ fn cprintf(fmt: StaticCStr, item: UInt32) {
     // quotient: = me / rh;
     // leftover: = me - (quotient * rh);
     // if leftover > 0 {
-    //     return quotient + 1;
+    //     ret quotient + 1;
     // } else {
-    //     return quotient;
+    //     ret quotient;
     // }
     // me / other 
     // ...
 // }
 
 // fn method_UInt_divCeil() {
-    // return me 
+    // ret me 
 // }
 
 // identity fn(T|) T {
@@ -49,14 +49,14 @@ fn cprintf(fmt: StaticCStr, item: UInt32) {
 //     cprintf(c"Pre Result: %d\n", val3)
 //     val3 = val3 * modifier
 
-//     return val3
+//     ret val3
 // }
 
 // fn complex_ret(arg: Bool) UInt32 {
     // if arg {
-    //     return 10
+    //     ret 10
     // } else {
-    //     return 20
+    //     ret 20
     // }
 // }
 
@@ -89,7 +89,7 @@ struct Triple{
 
 // fn odd() UInt {
 //     ({
-//         return 3
+//         ret 3
 //         cprintf(c"woof", 0)
 //     })
 
@@ -106,7 +106,7 @@ fn main() {
     // panic(c"Panic!\n")
     
     ({
-        return
+        ret
         cprintf(c"meow", 0)
     })
 

@@ -247,11 +247,11 @@ def p_if_expr(p):
 
 
 def p_return_statement(p):
-    'expression : KEY_return expression'
+    'expression : KEY_ret expression'
     p[0] = Return(p[2], TyCon('Never'))
 
 def p_return_void_statement(p):
-    'expression : KEY_return'
+    'expression : KEY_ret'
     p[0] = Return(None, TyCon('Never'))
 
 def p_expr_statement(p):
