@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from lang_yacc import AssignmentStatement, Block, Bool, Call, DotOp, Expr, Function, IfExpr, LangFile, LangStruct, Return, StatementList, StatementVariable, String, StructInit, TyCon, BinOp, Number, Group, IdExpr
+from lang_yacc import AssignmentStatement, Bool, Call, DotOp, Expr, ExprBlock, Function, IfExpr, LangFile, LangStruct, Return, StatementList, StatementVariable, String, StructInit, TyCon, BinOp, Number, Group, IdExpr
 
 @dataclass
 class StructInfo:
@@ -72,6 +72,10 @@ def emit_func(ast: Function, output: list[str]):
             param_list_output.append('l %{}'.format(param_name))
         elif param_ty.name in ['UInt32', 'Int32', 'Bool']:
             param_list_output.append('w %{}'.format(param_name))
+        elif param_ty.name in ['Void', 'Never']:
+            # TODO just skip emitting a function if it has a never argument
+            # it can never be called.
+            pass
         else:
             raise Exception('Unexpected ty in params')
 
@@ -117,10 +121,16 @@ def emit_func(ast: Function, output: list[str]):
         elif param_ty.name in ['UInt32', 'Int32', 'Bool']:
             output.append('    %{}_StackPtr =l alloc4 4'.format(param_name))
             output.append('    storew %{}, %{}_StackPtr'.format(param_name, param_name))
+        elif param_ty.name in ['Void']:
+            # TODO handle alignment of void type
+            # We still need to emit a stack pointer
+            # because you can get the address of a local variable.
+            output.append('    %{}_StackPtr =l alloc4 0'.format(param_name))
         else:
             raise Exception('Unexpected ty in params')
 
     # Emit local variables
+    global var_types
     var_types = {}
     for statement in ast.statements:
         # Assume no nested variables for now
@@ -143,11 +153,16 @@ def emit_func(ast: Function, output: list[str]):
                     output.append('    %{}_StackPtr =l alloc8 {}'.format(statement.lh_expr.name, struct_info.size))
                 else:
                     raise Exception('unexpected alignment')
+            elif statement.lh_expr.type.name in ['Void']:
+                # You can still take the address of a void value.
+                output.append('    %{}_StackPtr =l alloc4 0'.format(statement.lh_expr.name))
+                pass
             else:
                 print(statement.lh_expr)
                 raise Exception('unsupported emission type')
 
-    emit_statement_list(ast.statements, output)
+    # Functions can't have tail expressions
+    emit_statement_list(ast.statements, None, output)
 
     output.append('@fn_end')
 
@@ -159,7 +174,7 @@ def emit_func(ast: Function, output: list[str]):
     output.append('}')
 
 # Emit Statements in a block
-def emit_statement_list(statements: StatementList, output):
+def emit_statement_list(statements: StatementList, tail: Expr | None, output) -> str:
     for statement in statements:
         if isinstance(statement, AssignmentStatement):
             tmp = emit_expr(statement.rh_expr, output)
@@ -167,8 +182,8 @@ def emit_statement_list(statements: StatementList, output):
             rh_expr_ty = statement.rh_expr.type # type: ignore
             assert isinstance(rh_expr_ty, TyCon)
             if rh_expr_ty.name == 'Never':
-                # Stop emitting statements for this list
-                break
+                # Stop emitting statements or even the tail expression
+                return 'Never'
 
             # Store the final expression value into the assigned variable
             ty_name = var_types[statement.lh_expr.name]
@@ -178,7 +193,10 @@ def emit_statement_list(statements: StatementList, output):
                 output.append('    storew {}, %{}_StackPtr'.format(tmp, statement.lh_expr.name))
             elif ty_name in struct_types:
                 # Copy pointer from expression
-                output.append('    %{}_StackPtr =l copy {}'.format(statement.lh_expr.name, tmp))
+                raise Exception('Handle field copying')
+            elif ty_name in ['Void']:
+                # Do nothing
+                pass
             else:
                 raise Exception('unhandled ty')
         elif isinstance(statement, Expr):
@@ -189,11 +207,16 @@ def emit_statement_list(statements: StatementList, output):
             expr_ty = statement.type # type: ignore
             assert isinstance(expr_ty, TyCon)
             if expr_ty.name == 'Never':
-                break
+                # Stop emitting statements or even the tail expression
+                return 'Never'
         else:
             print(statement)
             raise Exception('unhandled ty')
 
+    if tail != None:
+        return emit_expr(tail, output)
+    else:
+        return 'Void'
         
 # Make an anonymous temporary
 anon_count = -1
@@ -224,11 +247,8 @@ NUMERIC_TYPES = [
 ]
 
 def emit_expr(node, output: list[str]) -> str:
-    if isinstance(node, Block):
-        assert node.type == TyCon('Void') or node.type == TyCon('Never')
-        emit_statement_list(node.statements, output)
-        # TODO handle non-void
-        return node.type.name # type: ignore
+    if isinstance(node, ExprBlock):
+        return emit_statement_list(node.block.statements, node.block.tail, output)
     elif isinstance(node, BinOp):
         numeric_operands = node.left.type.name in NUMERIC_TYPES and node.right.type.name in NUMERIC_TYPES # type: ignore
         bool_operands = node.left.type.name == 'Bool' and node.right.type.name == 'Bool' # type: ignore
@@ -340,6 +360,8 @@ def emit_expr(node, output: list[str]) -> str:
             return '%anon_i{}'.format(anon_id)
         elif ty_name in struct_types:
             return '%{}_StackPtr'.format(node.value)
+        elif ty_name in ['Void']: # size zero case
+            return 'Void'
         else:
             print(node)
             raise Exception('unhandled type')
@@ -355,22 +377,63 @@ def emit_expr(node, output: list[str]) -> str:
         # id for emitting jump labels in if expression
         label_id = make_label_id()
 
+
+        # id for output tmp
+        output_tmp = None
+        if node.type.name not in ['Void', 'Never']: # type: ignore
+            output_tmp = '%anon_i{}'.format(make_anon())
+        else:
+            output_tmp = node.type.name # type: ignore
+
+        output_ty: str = node.type.name # type: ignore
         if node.else_block != None:
+
             output.append('    jnz {}, @if_i{}, @else_i{}'.format(condition, label_id, label_id))
             output.append('@if_i{}'.format(label_id))
-            emit_statement_list(node.if_block_statements, output)
+            if_block_output = emit_statement_list(node.if_block.statements, node.if_block.tail, output)
+            if node.if_block.tail != None:
+                if output_ty in ['UInt', 'Int', 'StaticCStr']:
+                    output.append('    {} =l copy {}'.format(output_tmp, if_block_output))
+                elif output_ty in ['UInt32', 'Int32', 'Bool']:
+                    output.append('    {} =w copy {}'.format(output_tmp, if_block_output))
+                elif output_ty in ['Void', 'Never']:
+                    # Do nothing. We aren't storing any output
+                    pass
+                else:
+                    raise Exception('Unhandled if block type')
+
             output.append('    jmp @end_if_i{}'.format(label_id))
             output.append('@else_i{}'.format(label_id))
-            emit_statement_list(node.else_block.else_block, output)
+            else_block_output = emit_statement_list(node.else_block.statements, node.else_block.tail, output)
+            if node.else_block.tail != None:
+                if output_ty in ['UInt', 'Int', 'StaticCStr']:
+                    output.append('    {} =l copy {}'.format(output_tmp, else_block_output))
+                elif output_ty in ['UInt32', 'Int32', 'Bool']:
+                    output.append('    {} =w copy {}'.format(output_tmp, else_block_output))
+                elif output_ty in ['Void', 'Never']:
+                    # Do nothing. We aren't storing any output
+                    pass
+                else:
+                    raise Exception('Unhandled if block type')
+
         else:
+            # The if block can't possibly evaluate to anything
+            # other than void or never.
+            # An else block is required for that.
+
+            if node.if_block.tail != None:
+                assert node.if_block.tail.type.name in ['Never', 'Void'] # type: ignore
+
             output.append('    jnz {}, @if_i{}, @end_if_i{}'.format(condition, label_id, label_id))
             output.append('@if_i{}'.format(label_id))
-            emit_statement_list(node.if_block_statements, output)
+
+            # Discard output
+            _ = emit_statement_list(node.if_block.statements, node.if_block.tail, output)
 
         output.append('@end_if_i{}'.format(label_id))
 
-        # TODO handle non void case
-        return 'Void'
+        return output_tmp
+
     elif isinstance(node, Call):
         ty_name = node.type.name # type: ignore
 

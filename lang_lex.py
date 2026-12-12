@@ -150,7 +150,8 @@ tokens = [
    'DOT_EQUAL',
    'BANG',
    'COLON',
-   'SEMICOLON'
+   'SEMICOLON',
+   'CARET',
 ] + list(keywords_map.values())
 
 
@@ -191,6 +192,7 @@ t_DOT_EQUAL = r'\.='
 t_BANG = r'!'
 t_COLON = r':'
 t_SEMICOLON = r';'
+t_CARET = r'\^'
 
 # A regular expression rule with some action code
 def t_NUMBER(t):
@@ -249,6 +251,9 @@ t_ignore  = ' \t\r\f'
 def t_error(t):
     print("Illegal character '%s'" % t.value[0])
     t.lexer.skip(1)
+
+    # TODO find a way to accumulate errors
+    raise Exception('Illegal character')
 
 def t_COMMENT(t):
     r'//'

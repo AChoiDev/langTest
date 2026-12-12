@@ -31,7 +31,7 @@ while True:
         break
 
 print('starting ast parse')
-ast = parser.parse(code, debug=True)
+ast = parser.parse(code)
 print_ast(ast, 0)
 
 if ast == None:

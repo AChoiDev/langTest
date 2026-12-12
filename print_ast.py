@@ -1,4 +1,4 @@
-from lang_yacc import AssignmentStatement, Block, Bool, Call, DotOp, ElseBlock, Expr, LangFile, IfExpr, LangStruct, Return, StatementVariable, String, StructInit, TyVar, BinOp, Number, Group, TyCon, Ty, Function, IdExpr
+from lang_yacc import AssignmentStatement, Bool, ExprBlock, Call, DotOp, Expr, LangFile, IfExpr, LangStruct, Return, StatementVariable, String, StructInit, TyVar, BinOp, Number, Group, TyCon, Ty, Function, IdExpr
 
 def print_ast(node, depth: int):
     pre_txt = '- ' * depth
@@ -21,7 +21,7 @@ def print_ast(node, depth: int):
         if node.expr != None:
             print_ast(node.expr, depth + 1)
     elif isinstance(node, AssignmentStatement):
-        print(pre_txt + 'Assignment init({}) of {} to {}'.format(node.init, node.lh_expr))
+        print(pre_txt + 'Assignment init({}) of {}'.format(node.init, node.lh_expr))
         print_ast(node.rh_expr, depth + 1)
     elif isinstance(node, Bool):
         print(pre_txt + str(node))
@@ -44,12 +44,18 @@ def print_ast(node, depth: int):
         print(pre_txt + 'condition:')
         print_ast(node.condition, depth + 1)
         print(pre_txt + 'statements:')
-        for statement in node.if_block_statements:
+        for statement in node.if_block.statements:
             print_ast(statement, depth + 1)
+        if node.if_block.tail != None:
+            print(pre_txt + 'tail:')
+            print_ast(node.if_block.tail, depth + 1)
         if node.else_block != None:
             print(pre_txt + 'else statements:')
-            for statement in node.else_block.else_block:
+            for statement in node.else_block.statements:
                 print_ast(statement, depth + 1)
+            if node.else_block.tail != None:
+                print(pre_txt + 'else tail:')
+                print_ast(node.else_block.tail, depth + 1)
     elif isinstance(node, StructInit):
         print(pre_txt + 'StructInit of')
         print_ast(node.name, depth)
@@ -61,10 +67,13 @@ def print_ast(node, depth: int):
         print(pre_txt + 'call \"' + node.name + '\" of ' + str(node.type))
         for expr in node.inputs:
             print_ast(expr, depth + 1)
-    elif isinstance(node, Block):
+    elif isinstance(node, ExprBlock):
         print(pre_txt + 'block ' + str(node.type))
-        for statement in node.statements:
+        for statement in node.block.statements:
             print_ast(statement, depth + 1)
+        print(pre_txt + 'tail of block')
+        if node.block.tail != None:
+            print_ast(node.block.tail, depth + 1)
     elif isinstance(node, Group):
         print(pre_txt + 'group of ' + str(node.type))
         print_ast(node.value, depth + 1)

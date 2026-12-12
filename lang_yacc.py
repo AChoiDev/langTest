@@ -102,16 +102,42 @@ class Return(Expr):
     type: TyCon
 
 @dataclass
-class Block:
-    statements: StatementList
+class ExprBlock:
+    block: CodeBlock
     type: Ty
 
-def p_block(p):
-    'expression : L_CURLY statement_list R_CURLY'
-    p[0] = Block(p[2], TyVar())
+def p_expr_block(p):
+    'expression : code_block'
+    block: CodeBlock = p[1]
+
+    ty = None
+    if block.tail == None and len(block.statements) == 0:
+        ty = TyCon('Void')
+    else:
+        ty = TyVar()
+
+    p[0] = ExprBlock(p[1], ty)
+
+@dataclass
+class CodeBlock:
+    statements: StatementList
+    tail: Expr | None
+
+def p_code_tail(p):
+    'code_block : L_CURLY CARET expression SEMICOLON R_CURLY'
+    p[0] = CodeBlock([], p[3])
+
+def p_code_block_tail(p):
+    'code_block : L_CURLY statement_list CARET expression SEMICOLON R_CURLY'
+    p[0] = CodeBlock(p[2], p[4])
+
+def p_code_block(p):
+    'code_block : L_CURLY statement_list R_CURLY'
+    p[0] = CodeBlock(p[2], None)
+
 def p_empty_block(p):
-    'expression : L_CURLY R_CURLY'
-    p[0] = Block([], TyCon('Void'))
+    'code_block : L_CURLY R_CURLY'
+    p[0] = CodeBlock([], None)
 
 def p_infer_assignment_statement(p):
     'statement : ID COLON EQUAL expression SEMICOLON'
@@ -200,51 +226,19 @@ def p_factor_expr(p):
 type StatementList = list[AssignmentStatement | Expr]
 
 @dataclass
-class ElseBlock:
-    else_block: StatementList
-    # TODO handle type variable for else block
-
-def p_else_block(p):
-    '''else_block : KEY_else L_CURLY statement_list R_CURLY
-                  | KEY_else L_CURLY R_CURLY'''
-
-    if len(p) == 5:
-        p[0] = ElseBlock(p[3])
-    elif len(p) == 4:
-        p[0] = ElseBlock([])
-    else:
-        raise Exception("Unexpected length of tokens")
-
-@dataclass
 class IfExpr(Expr):
     condition: Expr
-    if_block_statements: StatementList
-    else_block: ElseBlock | None
+    if_block: CodeBlock
+    else_block: CodeBlock | None
     type: Ty
 
 def p_if_expr(p):
-    '''expression : KEY_if expression L_CURLY statement_list R_CURLY else_block
-                  | KEY_if expression L_CURLY statement_list R_CURLY
-                  | KEY_if expression L_CURLY R_CURLY else_block
-                  | KEY_if expression L_CURLY R_CURLY'''
-
-    if len(p) == 7:
-        # if statement list, else block case
-        p[0] = IfExpr(p[2], p[4], p[6], TyVar())
-    elif len(p) == 6 and not isinstance(p[5], ElseBlock):
-        # if statement list, no else block case
-        print(p[5])
+    '''expression : KEY_if expression code_block
+                  | KEY_if expression code_block KEY_else code_block'''
+    if len(p) == 4:
         p[0] = IfExpr(p[2], p[4], None, TyVar())
-    elif len(p) == 6 and isinstance(p[5], ElseBlock):
-        # no if statement list, else block case
-        p[0] = IfExpr(p[2], [], p[5], TyVar())
-    elif len(p) == 5:
-        # no if statement list, no else block case
-        p[0] = IfExpr(p[2], [], None, TyVar())
-    else:
-        raise Exception("Unexpected length of tokens")
-
-
+    elif len(p) == 6:
+        p[0] = IfExpr(p[2], p[3], p[5], TyVar())
 
 def p_return_statement(p):
     'expression : KEY_ret expression'
@@ -393,6 +387,6 @@ def p_error(p):
     raise Exception('Syntax error while building ast!')
 
 # Build the parser
-parser = yacc.yacc(debug=True)
+parser = yacc.yacc(debug=False)
 
 

@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 import typing
 
-from lang_yacc import AssignmentStatement, Block, Bool, Call, DotOp, ElseBlock, Expr, LangFile, IfExpr, LangStruct, Return, StatementList, StatementVariable, String, StructInit, TyVar, BinOp, Number, Group, TyCon, Ty, Function, IdExpr
+from lang_yacc import AssignmentStatement, Bool, Call, DotOp, Expr, ExprBlock, LangFile, IfExpr, LangStruct, Return, StatementList, StatementVariable, String, StructInit, TyVar, BinOp, Number, Group, TyCon, Ty, Function, IdExpr
 
 @dataclass
 class FnMeta:
@@ -203,25 +203,38 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
             resolver.unify(node.type, node.value.type) # type: ignore
             traverse(node.value)
         elif isinstance(node, IdExpr):
-            print(node)
+            # TODO should Void be a keyword?
+            if node.value == 'Void':
+                resolver.unify(node.type, TyCon('Void'))
+                return
+
             decl_ty = function_vars.get(node.value)
             if decl_ty != None:
-                unify(decl_ty, node.type) # type: ignore
+                resolver.unify(decl_ty, node.type)
             else:
                 print(node)
                 raise Exception('Declaration missing')
         elif isinstance(node, IfExpr):
             resolver.unify(node.condition.type, TyCon('Bool')) # type: ignore
             traverse(node.condition)
-            for statement in node.if_block_statements:
+            for statement in node.if_block.statements:
                 traverse(statement)
+
+            if node.if_block.tail != None:
+                resolver.unify(node.type, node.if_block.tail.type) # type: ignore
+            else:
+                resolver.unify(node.type, TyCon('Void'))
                 
             if node.else_block != None:
-                traverse(node.else_block)
-
-        elif isinstance(node, ElseBlock):
-            for statement in node.else_block:
-                traverse(statement)
+                for statement in node.else_block.statements:
+                    traverse(statement)
+                if node.else_block.tail != None:
+                    resolver.unify(node.type, node.else_block.tail.type) # type: ignore
+                else:
+                    resolver.unify(node.type, TyCon('Void'))
+            else:
+                # No else block means this node can only be void or never
+                resolver.unify(node.type, TyCon('Void'))
         elif isinstance(node, Call):
             func = func_table.get(node.name)
             assert func != None
@@ -272,11 +285,17 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
                 # assignment type must match struct definition
                 resolver.unify(f_def_ty, assigned_expr.type) # type: ignore
                 traverse(assigned_expr)
-        elif isinstance(node, Block):
-            # TODO handle non-void blocks (discounting nevers)
-            resolver.unify(node.type, TyCon('Void'))
-            for statement in node.statements:
+        elif isinstance(node, ExprBlock):
+            for statement in node.block.statements:
                 traverse(statement)
+
+            # Handle Tail
+            if node.block.tail != None:
+                traverse(node.block.tail)
+                tail_ty = node.block.tail.type # type: ignore
+                resolver.unify(node.type, tail_ty)
+            else:
+                resolver.unify(node.type, TyCon('Void'))
         else:
             print('unknown node: ')
             print(node)
@@ -389,22 +408,22 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
             node.type = resolver.get_base_type(node.type)
             assert isinstance(node.type, TyCon)
         elif isinstance(node, IfExpr):
-            # TODO handle never expression
-
             node.type = resolver.get_base_type(node.type)
-            # TODO handle non void cases
-            node.type = TyCon('Void')
             assert isinstance(node.type, TyCon)
 
             traverse_replace_concrete(node.condition)
-            for statement in node.if_block_statements:
-                traverse_replace_concrete(statement)
-            if node.else_block != None:
-                traverse_replace_concrete(node.else_block)
 
-        elif isinstance(node, ElseBlock):
-            for statement in node.else_block:
+            for statement in node.if_block.statements:
                 traverse_replace_concrete(statement)
+            if node.if_block.tail != None:
+                traverse_replace_concrete(node.if_block.tail)
+
+            if node.else_block != None:
+                for statement in node.else_block.statements:
+                    traverse_replace_concrete(statement)
+                if node.else_block.tail != None:
+                    traverse_replace_concrete(node.else_block.tail)
+
         elif isinstance(node, Call):
             node.type = resolver.get_base_type(node.type)
             assert isinstance(node.type, TyCon)
@@ -426,11 +445,13 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
             traverse_replace_concrete(node.left)
             node.type = resolver.get_base_type(node.type)
             assert isinstance(node.type, TyCon)
-        elif isinstance(node, Block):
+        elif isinstance(node, ExprBlock):
             node.type = resolver.get_base_type(node.type)
             assert isinstance(node.type, TyCon)
-            for statement in node.statements:
+            for statement in node.block.statements:
                 traverse_replace_concrete(statement)
+            if node.block.tail != None:
+                traverse_replace_concrete(node.block.tail)
         else:
             print('unknown node: ')
             print(node)
@@ -439,30 +460,43 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
     # This should not fail as long as no errors have been encountered yet
     traverse_replace_concrete(ast)
 
-    def any_never(statement_list: StatementList) -> bool:
+    def any_never(statement_list: StatementList, tail: Expr | None) -> bool:
+        # Make sure to propagate never past the first never
+        val = False
         for statement in statement_list:
             # Return true on first item found
             if isinstance(statement, AssignmentStatement):
                 if propagate_never(statement.rh_expr):
-                    return True
+                    val = True
             else:
                 if propagate_never(statement):
-                    return True
+                    val = True
 
-        return False
+        if tail != None:
+            if propagate_never(tail):
+                val = True
+
+        return val
 
 
     def propagate_never(node) -> bool:
         if isinstance(node, Function):
-            val = any_never(node.statements)
+            val = any_never(node.statements, None)
             return val
+        elif isinstance(node, IdExpr):
+            assert isinstance(node.type, TyCon)
+
+            if node.type.name == 'Never':
+                return True
+            else:
+                return False
         elif isinstance(node, Group):
             val = propagate_never(node.value)
             if val:
                 node.type = TyCon('Never')
             return val
-        elif isinstance(node, Block):
-            val = any_never(node.statements)
+        elif isinstance(node, ExprBlock):
+            val = any_never(node.block.statements, node.block.tail)
             if val:
                 node.type = TyCon('Never')
             return val
@@ -485,6 +519,26 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
             # It does not necessarily need to be the arguments
             # that cause the Never
             if node.type.name == 'Never': # type: ignore
+                return True
+            else:
+                return False
+        elif isinstance(node, IfExpr):
+            # An If expression is never in two cases:
+            # 1. The condition expression is never.
+            # 2. Both the if block and else block are never.
+
+            cond_ty: str = node.condition.type.name # type: ignore
+            if cond_ty == 'Never':
+                node.type = TyCon('Never')
+
+            if_block_never = any_never(node.if_block.statements, None)
+
+            if node.else_block != None:
+                else_block_never = any_never(node.else_block.statements, None)
+                if if_block_never and else_block_never:
+                    node.type = TyCon('Never')
+
+            if node.type == TyCon('Never'):
                 return True
             else:
                 return False
