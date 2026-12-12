@@ -9,11 +9,12 @@ start = 'file'
 
 precedence = (
     ('nonassoc', 'ID'),
-    # ('nonassoc', 'LESSER', 'GREATER', 'EQUAL_EQUAL', 'LESSER_EQUAL', 'GREATER_EQUAL', 'NOT_EQUAL'),
+    ('nonassoc', 'KEY_and', 'KEY_or'),
+    ('nonassoc', 'LESSER', 'GREATER', 'EQUAL_EQUAL', 'LESSER_EQUAL', 'GREATER_EQUAL', 'NOT_EQUAL'),
     # TODO add the other operators
     ('right', 'DOT'),
     ('left', 'PLUS', 'MINUS'),
-    ('left', 'ASTERICK', 'FORWARD_SLASH'),
+    ('left', 'ASTERICK', 'FORWARD_SLASH', 'PERCENT'),
     ('right', 'UMINUS', 'BANG'),
 )
 
@@ -180,7 +181,14 @@ def p_binary_expression(p):
                 | expression ASTERICK expression
                 | expression KEY_and expression
                 | expression KEY_or expression
-                | expression FORWARD_SLASH expression'''
+                | expression FORWARD_SLASH expression
+                | expression PERCENT expression
+                | expression NOT_EQUAL expression
+                | expression GREATER_EQUAL expression
+                | expression LESSER_EQUAL expression
+                | expression EQUAL_EQUAL expression
+                | expression GREATER expression
+                | expression LESSER expression'''
 
     if p[2] == '.':
         rh = p[3]

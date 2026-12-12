@@ -286,7 +286,7 @@ def emit_expr(node, output: list[str]) -> str:
             return 'Never'
 
         rh_expr = emit_expr(node.right, output)
-        if node.left.right.name == 'Never': # type: ignore
+        if node.right.type.name == 'Never': # type: ignore
             return 'Never'
 
         # Output instruction for binary operation

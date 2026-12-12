@@ -96,23 +96,36 @@ struct Triple{
 //     cprintf(c"woof", 0)
 // }
 
-fn would_panic(item: Void) UInt {
-    panic(c"Would Panic!\n")
-}
+// fn would_panic(item: Void) UInt {
+//     panic(c"Would Panic!\n")
+// }
 
 fn main() {
     // would_panic()
-    cprintf(c"meow\n", 0)
+    if false or false {
+        cprintf(c"meow\n", 0)
+    } else {
+        cprintf(c"mrrp\n", 0)
+    }
+    // cprintf(c"meow\n", 0)
+    // cprintf(c"mrrp\n", 0)
+    // cprintf(c"meowwwwwwwwwwwwwwwww\n", 0)
+    // cprintf(c"meow             wwww\n", 0)
+    // cprintf(c"meow ww \n", 0)
+    // cprintf(c"me                          ow\n", 0)
+    // cprintf(c"meowwwwwwwwwwwwwwwwwwwww\n", 0)
+    // cprintf(c"meow\n", 0)
+    // cprintf(c"meow\n", 0)
     // george: = Void
     // panic(c"Panic!\n")
 
-    george: = (if false {
-        ^6
-    } else {
-        ^3
-    })
+    // george: = (if false {
+    //     ^6
+    // } else {
+    //     ^3
+    // })
 
-    cprintf(c"meow: %d\n", george)
+    // cprintf(c"meow: %d\n", george)
     
     // val: = ({
     //     cprintf(c"meow\n", 0)

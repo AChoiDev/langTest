@@ -115,7 +115,7 @@ tokens = [
    'GREATER',
    'LESSER',
    'NOT_EQUAL',
-#    'EQUAL_EQUAL',
+   'EQUAL_EQUAL',
 
    'NUMBER',
    'ID',
@@ -161,7 +161,7 @@ t_LESSER_EQUAL = r'<='
 t_GREATER = r'>'
 t_LESSER = r'<'
 t_NOT_EQUAL = r'!='
-# t_EQUAL_EQUAL = r'=='
+t_EQUAL_EQUAL = r'=='
 
 # Operators
 t_PLUS    = r'\+'

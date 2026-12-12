@@ -233,9 +233,12 @@ cb_data(Dat *d)
         emitdat(d, qbepy_outf);
         if (d->type == 1) { /* DEnd */
             fputs("/* end data */\n\n", qbepy_outf);
+            // SAFETY: freeall is not safe to call during
+            // data emission until the very end.
+            // The data callback is ran multiple times for each data definition.
+            freeall();
         }
     }
-    freeall();
 }
 
 static void
