@@ -72,10 +72,13 @@ def emit_func(ast: Function, output: list[str]):
             param_list_output.append('l %{}'.format(param_name))
         elif param_ty.name in ['UInt32', 'Int32', 'Bool']:
             param_list_output.append('w %{}'.format(param_name))
-        elif param_ty.name in ['Void', 'Never']:
-            # TODO just skip emitting a function if it has a never argument
-            # it can never be called.
+        elif param_ty.name in ['Void']:
             pass
+        elif param_ty.name in ['Never']:
+            # Early return because a function
+            # with a never argument can never be called.
+            # Ever.
+            return
         else:
             raise Exception('Unexpected ty in params')
 
@@ -86,7 +89,7 @@ def emit_func(ast: Function, output: list[str]):
         output.append('export function l ${}({}) {{'.format(ast.name, param_list_output_str))
     elif ast.ty.name in ['UInt32', 'Int32']:
         output.append('export function w ${}({}) {{'.format(ast.name, param_list_output_str))
-    elif ast.ty.name in ['Void']:
+    elif ast.ty.name in ['Void', 'Never']:
         output.append('export function ${}({}) {{'.format(ast.name, param_list_output_str))
     else:
         raise Exception('unexpceted return type')
@@ -156,6 +159,10 @@ def emit_func(ast: Function, output: list[str]):
             elif statement.lh_expr.type.name in ['Void']:
                 # You can still take the address of a void value.
                 output.append('    %{}_StackPtr =l alloc4 0'.format(statement.lh_expr.name))
+            elif statement.lh_expr.type.name in ['Never']:
+                # A variable that is never will never be assigned a value.
+                # Therefore you cannot take the address of it during emission.
+                # Therefore it doesn't need a stack pointer variable.
                 pass
             else:
                 print(statement.lh_expr)
@@ -167,7 +174,7 @@ def emit_func(ast: Function, output: list[str]):
     output.append('@fn_end')
 
     # Inject a return if we don't return anything
-    if ast.ty.name == 'Void':
+    if ast.ty.name in ['Void', 'Never']:
         output.append('    ret')
     else:
         output.append('    ret %tmp_ret')
@@ -452,12 +459,16 @@ def emit_expr(node, output: list[str]) -> str:
                 call_ty = 'l'
             elif input_ty_name in ['UInt32', 'Int32', 'Bool']:
                 call_ty = 'w'
+            elif input_ty_name in ['Void']:
+                call_ty = 'Void'
             else:
                 raise Exception('unexepected call type')
 
-            input_emissions.append(
-                call_ty + ' ' + emission
-            )
+            if call_ty != 'Void':
+                # Skip if void
+                input_emissions.append(
+                    call_ty + ' ' + emission
+                )
         args_emission = ', '.join(input_emissions)
 
         # Output function call

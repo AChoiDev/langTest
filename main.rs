@@ -96,17 +96,32 @@ struct Triple{
 //     cprintf(c"woof", 0)
 // }
 
-// fn would_panic(item: Void) UInt {
+// fn would_panic(item: Void, a: Never) Never {
+//     // ret 3
 //     panic(c"Would Panic!\n")
 // }
 
+fn odd(a: UInt, b: Void, c: UInt) {
+    g: = b
+}
+
 fn main() {
-    // would_panic()
-    if false or false {
-        cprintf(c"meow\n", 0)
-    } else {
-        cprintf(c"mrrp\n", 0)
+    // a: Never = {
+        // panic(c"paniccc\n");
+    // }
+    {
+        a: = 3
     }
+    a = 3
+    // a: = Void
+    // odd(3, a, 98)
+    // cprintf(c"meow\n", 0)
+    // would_panic()
+    // if false or false {
+    //     cprintf(c"meow\n", 0)
+    // } else {
+    //     cprintf(c"mrrp\n", 0)
+    // }
     // cprintf(c"meow\n", 0)
     // cprintf(c"mrrp\n", 0)
     // cprintf(c"meowwwwwwwwwwwwwwwww\n", 0)

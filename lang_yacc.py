@@ -103,7 +103,7 @@ class Return(Expr):
     type: TyCon
 
 @dataclass
-class ExprBlock:
+class ExprBlock(Expr):
     block: CodeBlock
     type: Ty
 
@@ -205,7 +205,6 @@ def p_expr_num(p):
 
 def p_expr_str(p):
     'expression : STRING'
-    # TODO look into other string types 
     (value, ty) = p[1]
     p[0] = String(value, TyCon(ty))
 
