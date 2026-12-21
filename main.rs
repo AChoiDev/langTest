@@ -1,6 +1,6 @@
-fn cprintf(fmt: StaticCStr, item: UInt32) {
-    // Code injected here
-}
+// fn cprintf(fmt: StaticCStr, item: UInt32) {
+//     // Code injected here
+// }
 // fn panic(msg: StaticCStr) {
     // Code injected here
 // }
@@ -101,18 +101,49 @@ struct Triple{
 //     panic(c"Would Panic!\n")
 // }
 
-fn odd(a: UInt, b: Void, c: UInt) {
-    g: = b
-}
-
 fn main() {
     // a: Never = {
         // panic(c"paniccc\n");
     // }
-    {
-        a: = 3
+    // {
+        // a: = 3
+    // }
+
+    // break 10
+    // TODO test breaks outside of loops
+
+    // a: = 1
+    // {
+    //     b: = 3
+    //     {
+    //         c: = 4
+    //         cprintf(c"meowww %d\n", b)
+    //     }
+    // }
+    // cprintf(c"cmeowww %d\n", a)
+
+    i: = 0
+    mable: = while i < 20 {
+        i = i + 1
+        if i % 2 == 0 {
+            skip
+        }
+        cprintf(c"loop: %d\n", i)
+        // skip
     }
-    a = 3
+
+    // birch: = loop {
+    //     if true {
+    //         break 20
+    //     }
+
+    //     ^10
+    // }
+
+    g: UInt32 = 95 + 1
+    // panic(c"meow\n")
+    cprintf(c"meowww\n", 0)
+    // a = 3
     // a: = Void
     // odd(3, a, 98)
     // cprintf(c"meow\n", 0)

@@ -1,4 +1,4 @@
-from lang_yacc import AssignmentStatement, Bool, Call, DotOp, Expr, ExprBlock, LangFile, IfExpr, LangStruct, Return, StatementList, StatementVariable, String, StructInit, TyVar, BinOp, Number, Group, TyCon, Ty, Function, IdExpr
+from lang_yacc import AssignmentStatement, Bool, BreakExpr, Call, DotOp, Expr, ExprBlock, LangFile, IfExpr, LangStruct, SkipExpr, WhileExpr, Return, StatementList, StatementVariable, String, StructInit, TyVar, BinOp, Number, Group, TyCon, Ty, Function, IdExpr
 from errors import errors
 
 
@@ -128,6 +128,20 @@ class TypeResolver:
                 self.traverse_replace_concrete(statement)
             if node.block.tail != None:
                 self.traverse_replace_concrete(node.block.tail)
+        elif isinstance(node, WhileExpr):
+            node.type = self.get_base_type(node.type)
+            assert isinstance(node.type, TyCon)
+            self.traverse_replace_concrete(node.cond)
+            for statement in node.block.statements:
+                self.traverse_replace_concrete(statement)
+            if node.block.tail != None:
+                self.traverse_replace_concrete(node.block.tail)
+        elif isinstance(node, BreakExpr):
+            assert node.type == TyCon('Never')
+            if node.expr != None:
+                self.traverse_replace_concrete(node.expr)
+        elif isinstance(node, SkipExpr):
+            pass
         else:
             print('unknown node: ')
             print(node)

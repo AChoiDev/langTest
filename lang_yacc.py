@@ -18,8 +18,6 @@ precedence = (
     ('right', 'UMINUS', 'BANG'),
 )
 
-
-
 class Expr: pass
 
 class Ty: pass
@@ -41,6 +39,25 @@ class TyVar(Ty):
 @dataclass
 class TyCon(Ty):
     name: str
+
+
+exit_id_count = 0
+@dataclass
+class ExitId:
+    _id: int
+    def __init__(self):
+        global exit_id_count
+        self._id = exit_id_count
+        exit_id_count += 1
+
+exit_scope_id = 0
+@dataclass
+class ExitScopeId:
+    _id: int
+    def __init__(self):
+        global exit_scope_id
+        self._id = exit_scope_id
+        exit_scope_id += 1
 
 @dataclass
 class BinOp(Expr):
@@ -106,6 +123,7 @@ class Return(Expr):
 class ExprBlock(Expr):
     block: CodeBlock
     type: Ty
+    # TODO add exit scope ID here when named blocks are done
 
 def p_expr_block(p):
     'expression : code_block'
@@ -233,6 +251,40 @@ def p_factor_expr(p):
 type StatementList = list[AssignmentStatement | Expr]
 
 @dataclass
+class WhileExpr(Expr):
+    cond: Expr
+    block: CodeBlock
+    type: Ty
+    exit_scope: ExitScopeId
+
+def p_while_expr(p):
+    'expression : KEY_while expression code_block'
+    p[0] = WhileExpr(p[2], p[3], TyVar(), ExitScopeId())
+
+@dataclass
+class BreakExpr(Expr):
+    expr: Expr | None
+    type: Ty
+    exit_id: ExitId
+
+def p_break_expr(p):
+    'expression : KEY_break expression'
+    p[0] = BreakExpr(p[2], TyCon('Never'), ExitId())
+
+def p_break_expr_empty(p):
+    'expression : KEY_break'
+    p[0] = BreakExpr(None, TyCon('Never'), ExitId())
+
+@dataclass
+class SkipExpr(Expr):
+    type: Ty
+    exit_id: ExitId
+
+def p_skip_expr(p):
+    'expression : KEY_skip'
+    p[0] = SkipExpr(TyCon('Never'), ExitId())
+
+@dataclass
 class IfExpr(Expr):
     condition: Expr
     if_block: CodeBlock
@@ -243,7 +295,7 @@ def p_if_expr(p):
     '''expression : KEY_if expression code_block
                   | KEY_if expression code_block KEY_else code_block'''
     if len(p) == 4:
-        p[0] = IfExpr(p[2], p[4], None, TyVar())
+        p[0] = IfExpr(p[2], p[3], None, TyVar())
     elif len(p) == 6:
         p[0] = IfExpr(p[2], p[3], p[5], TyVar())
 
@@ -290,6 +342,8 @@ class Function:
     ty: TyCon
     statements: StatementList
     params: list[tuple[str, TyCon]]
+    exit_scope: ExitScopeId
+    exit_scope_mappings: dict[int, ExitScopeId]
 
 def p_fn_name(p):
     'fn_name : KEY_fn ID'
@@ -298,35 +352,35 @@ def p_fn_name(p):
 # All function permutations
 def p_function_all_none(p):
     'function : fn_name L_PAREN R_PAREN L_CURLY R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon('Void'), [], [])
+    p[0] = Function(p[1], TyCon('Void'), [], [], ExitScopeId(), {})
 
 def p_function_some_params_none_ret_none_statement(p):
     'function : fn_name L_PAREN param_list R_PAREN L_CURLY R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon('Void'), [], p[3])
+    p[0] = Function(p[1], TyCon('Void'), [], p[3], ExitScopeId(), {})
 
 def p_function_none_params_some_ret_none_statement(p):
     'function : fn_name L_PAREN R_PAREN ID L_CURLY R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon(p[4]), [], [])
+    p[0] = Function(p[1], TyCon(p[4]), [], [], ExitScopeId(), {})
 
 def p_function_some_params_some_ret_none_statement(p):
     'function : fn_name L_PAREN param_list R_PAREN ID L_CURLY R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon(p[5]), [], p[3])
+    p[0] = Function(p[1], TyCon(p[5]), [], p[3], ExitScopeId(), {})
 
 def p_function_none_params_none_ret_some_statement(p):
     'function : fn_name L_PAREN R_PAREN L_CURLY statement_list R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon('Void'), p[5], [])
+    p[0] = Function(p[1], TyCon('Void'), p[5], [], ExitScopeId(), {})
 
 def p_function_some_params_none_ret_some_statement(p):
     'function : fn_name L_PAREN param_list R_PAREN L_CURLY statement_list R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon('Void'), p[6], p[3])
+    p[0] = Function(p[1], TyCon('Void'), p[6], p[3], ExitScopeId(), {})
 
 def p_function_none_params_some_ret_some_statement(p):
     'function : fn_name L_PAREN R_PAREN ID L_CURLY statement_list R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon(p[4]), p[6], [])
+    p[0] = Function(p[1], TyCon(p[4]), p[6], [], ExitScopeId(), {})
 
 def p_function_all_some(p):
     'function : fn_name L_PAREN param_list R_PAREN ID L_CURLY statement_list R_CURLY SEMICOLON'
-    p[0] = Function(p[1], TyCon(p[5]), p[7], p[3])
+    p[0] = Function(p[1], TyCon(p[5]), p[7], p[3], ExitScopeId(), {})
 
 @dataclass
 class LangStruct:

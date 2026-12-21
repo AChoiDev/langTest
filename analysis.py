@@ -2,8 +2,8 @@ from dataclasses import dataclass
 import typing
 from errors import errors
 
-from lang_yacc import AssignmentStatement, Bool, Call, DotOp, Expr, ExprBlock, LangFile, IfExpr, LangStruct, Return, StatementList, StatementVariable, String, StructInit, TyVar, BinOp, Number, Group, TyCon, Ty, Function, IdExpr
-from never_analysis import gl_deferred_never_vars, propagate_never
+from lang_yacc import AssignmentStatement, Bool, BreakExpr, Call, DotOp, ExitId, ExitScopeId, Expr, ExprBlock, LangFile, IfExpr, LangStruct, SkipExpr, WhileExpr, Return, StatementList, StatementVariable, String, StructInit, TyVar, BinOp, Number, Group, TyCon, Ty, Function, IdExpr
+from never_analysis import gl_deferred_never_vars, propagate_never_for_fn
 from ty_resolver import TypeResolver
 
 @dataclass
@@ -44,11 +44,19 @@ def analyze(ast: LangFile):
                 raise Exception('func duplicate found')
             struct_table[definition.name] = definition
 
-    # Inject panic function meta
+    # Inject intrinsic functions
     func_table['panic'] = FuncMeta(
         'panic',
         TyCon('Never'),
         [('msg', TyCon('StaticCStr'))]
+    )
+    func_table['cprintf'] = FuncMeta(
+        'cprintf',
+        TyCon('Void'),
+        [
+            ('fmt', TyCon('StaticCStr')), 
+            ('item', TyCon('UInt32'))
+        ]
     )
 
     # analyze each function separately
@@ -62,6 +70,7 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
     global errors
     global gl_deferred_never_vars
 
+    exit_scope_mapping: dict[int, ExitScopeId] = {}
     resolver = TypeResolver()
 
     default_constraints = []
@@ -72,35 +81,59 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
     # Constraints processed from the dot operator
     dot_op_constraints: list[tuple[Expr, TyVar, Expr]] = []
 
-    # Map variable name to type variable
-    function_vars: dict[str, TyVar] = {}
+    @dataclass
+    class Scope:
+        category: str
+        variables: dict[str, TyVar]
+        has_break: bool
 
-    marked_fn_vars: dict[str, TyVar] = dict()
+        type: Ty | None
+        exit_scope: ExitScopeId | None
 
-    def mark_block_start():
-        assert len(marked_fn_vars) == 0
-        marked_fn_vars.clear()
-        for (name, val) in function_vars.items():
-            marked_fn_vars[name] = val
+    # Invariant: every variable name is unique within the stack
+    # This may be relaxed in the future
+    scope_stack: list[Scope] = []
 
-    def mark_block_end():
-        function_vars.clear()
-        for (name, val) in marked_fn_vars.items():
-            function_vars[name] = val
-        marked_fn_vars.clear()
+    def mark_scope_start(category: str, ty: Ty | None, exit_scope: ExitScopeId | None):
+        scope_stack.append(Scope(category, {}, False, ty, exit_scope))
+
+    def mark_scope_end() -> Scope:
+        return scope_stack.pop()
+
+    def get_var(name: str) -> TyVar | None:
+        for scope in reversed(scope_stack):
+            val = scope.variables.get(name)
+            if val != None:
+                return val
+
+        return None
+
+    def add_var(name: str) -> TyVar:
+        assert get_var(name) == None
+        val = TyVar()
+        scope_stack[-1].variables[name] = val
+        return val
+
+    mark_scope_start('fn', None, ast.exit_scope)
+
+    def get_current_loop() -> Scope | None:
+        for scope in reversed(scope_stack):
+            if scope.category in ['loop', 'for', 'while']:
+                return scope
+
+        return None
 
     # Analyse parameter list
     for param in ast.params:
         var_name = param[0]
         ty = param[1]
         assert isinstance(ty, TyCon)
-        assert function_vars.get(var_name) == None
 
-        function_vars[var_name] = TyVar()
+        ty_var = add_var(var_name)
 
         # TODO add a constraint here between default value and var type
 
-        resolver.unify(ty, function_vars[var_name])
+        resolver.unify(ty, ty_var)
 
     # Initialize type inference metadata
     def traverse(node):
@@ -124,13 +157,14 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
             # Add variable to function variable table
 
             if node.init:
-                if function_vars.get(var_name) != None:
-                    function_vars[var_name] = TyVar()
+                if get_var(var_name) == None:
+                    add_var(var_name)
                 else:
                     errors.append('Variable \"{}\" already defined in scope!'.format(var_name))
 
-            if function_vars.get(var_name) != None:
-                resolver.unify(function_vars[var_name], node.rh_expr.type) # type: ignore
+            ty_var = get_var(var_name)
+            if ty_var != None:
+                resolver.unify(ty_var, node.rh_expr.type) # type: ignore
 
                 # Check explicit type declaration
                 if node.lh_expr.type != None:
@@ -139,7 +173,7 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
                         gl_deferred_never_vars.add(var_name)
                         print(gl_deferred_never_vars)
                     else:
-                        resolver.unify(node.lh_expr.type, function_vars[var_name])
+                        resolver.unify(node.lh_expr.type, ty_var)
             else:
                 errors.append('Variable \"{}\" not defined in scope!'.format(var_name))
 
@@ -164,8 +198,15 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
                 errors.append('Unsupported righthand expression for dot operator')
             
         elif isinstance(node, BinOp):
-            resolver.unify(node.type, node.left.type) # type: ignore
-            resolver.unify(node.type, node.right.type) # type: ignore
+
+            if node.op in ['+', '-', '/', '*', '%']:
+                resolver.unify(node.type, node.left.type) # type: ignore
+                resolver.unify(node.type, node.right.type) # type: ignore
+            elif node.op in ['==', '!=', '<', '>', '<=', '>=']:
+                resolver.unify(node.left.type, node.right.type) # type: ignore
+                resolver.unify(node.type, TyCon('Bool'))
+            else:
+                raise Exception('Unhandled operator')
             traverse(node.left)
             traverse(node.right)
         elif isinstance(node, String):
@@ -183,29 +224,28 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
                 resolver.unify(node.type, TyCon('Void'))
                 return
 
-            decl_ty = function_vars.get(node.value)
+            decl_ty = get_var(node.value)
             if decl_ty != None:
                 resolver.unify(decl_ty, node.type)
             else:
-                print(node)
-                raise Exception('Declaration missing')
+                errors.append('Declaration missing for {}'.format(node.value))
         elif isinstance(node, IfExpr):
             resolver.unify(node.condition.type, TyCon('Bool')) # type: ignore
             traverse(node.condition)
 
-            mark_block_start()
+            mark_scope_start('if_block', node.type, None)
             for statement in node.if_block.statements:
                 traverse(statement)
-            mark_block_end()
 
             if node.if_block.tail != None:
                 traverse(node.if_block.tail)
                 resolver.unify(node.type, node.if_block.tail.type) # type: ignore
             else:
                 resolver.unify(node.type, TyCon('Void'))
+            mark_scope_end()
                 
             if node.else_block != None:
-                mark_block_start()
+                mark_scope_start('else_block', node.type, None)
                 for statement in node.else_block.statements:
                     traverse(statement)
                 if node.else_block.tail != None:
@@ -213,7 +253,7 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
                     resolver.unify(node.type, node.else_block.tail.type) # type: ignore
                 else:
                     resolver.unify(node.type, TyCon('Void'))
-                mark_block_end()
+                mark_scope_end()
             else:
                 # No else block means this node can only be void or never
                 resolver.unify(node.type, TyCon('Void'))
@@ -268,7 +308,7 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
                 resolver.unify(f_def_ty, assigned_expr.type) # type: ignore
                 traverse(assigned_expr)
         elif isinstance(node, ExprBlock):
-            mark_block_start()
+            mark_scope_start('block', node.type, None)
             for statement in node.block.statements:
                 traverse(statement)
 
@@ -279,7 +319,51 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
                 resolver.unify(node.type, tail_ty)
             else:
                 resolver.unify(node.type, TyCon('Void'))
-            mark_block_end()
+            mark_scope_end()
+        elif isinstance(node, WhileExpr):
+            mark_scope_start('while', node.type, node.exit_scope)
+            resolver.unify(node.cond.type, TyCon('Bool')) # type: ignore
+            traverse(node.cond)
+
+            for statement in node.block.statements:
+                traverse(statement)
+
+            if node.block.tail != None:
+                errors.append('Tail expressions are not allowed for loop blocks.')
+                traverse(node.block.tail)
+            loop_scope = mark_scope_end()
+            if loop_scope.has_break == False:
+                resolver.unify(node.type, TyCon('Void'))
+
+        elif isinstance(node, BreakExpr):
+            current_loop = get_current_loop()
+            if current_loop == None:
+                errors.append('Break expression outside of loop.')
+            else:
+                assert current_loop.type != None
+                assert current_loop.exit_scope != None
+                assert current_loop.category in ['while']
+
+                current_loop.has_break = True
+                exit_scope_mapping[node.exit_id._id] = current_loop.exit_scope
+
+                if node.expr != None:
+                    resolver.unify(node.expr.type, current_loop.type) # type: ignore
+                else:
+                    resolver.unify(TyCon('Void'), current_loop.type)
+
+            if node.expr != None:
+                traverse(node.expr)
+        elif isinstance(node, SkipExpr):
+            current_loop = get_current_loop()
+            if current_loop == None:
+                errors.append('Skip expression outside of loop.')
+            else:
+                assert current_loop.exit_scope != None
+                assert current_loop.category in ['while']
+
+                exit_scope_mapping[node.exit_id._id] = current_loop.exit_scope
+
         else:
             print('unknown node: ')
             print(node)
@@ -346,7 +430,7 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
     # This should not fail as long as no errors have been encountered yet
     resolver.traverse_replace_concrete(ast)
 
-    func_statement_never = propagate_never(ast)
+    func_statement_never = propagate_never_for_fn(ast, exit_scope_mapping)
 
     if ast.ty.name != 'Void' and func_statement_never == False:
         errors.append('Function does not terminate.')
@@ -359,3 +443,5 @@ def analyze_fn(ast: Function, func_table: dict[str, FuncMeta], struct_table: dic
         print("Error during type analysis:")
         print(errors)
         raise Exception('Errors ocurred during type analysis')
+
+    ast.exit_scope_mappings = exit_scope_mapping

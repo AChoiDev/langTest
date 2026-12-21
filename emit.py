@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from lang_yacc import AssignmentStatement, Bool, Call, DotOp, Expr, ExprBlock, Function, IfExpr, LangFile, LangStruct, Return, StatementList, StatementVariable, String, StructInit, TyCon, BinOp, Number, Group, IdExpr
+from lang_yacc import AssignmentStatement, Bool, BreakExpr, Call, DotOp, Expr, ExprBlock, Function, IfExpr, LangFile, LangStruct, SkipExpr, WhileExpr, Return, StatementList, StatementVariable, String, StructInit, TyCon, BinOp, Number, Group, IdExpr
 
 @dataclass
 class StructInfo:
@@ -21,6 +21,13 @@ def emit_file(ast: LangFile) -> str:
 
     # output globals
     output.append('data $panicFlag = { w 0 }')
+
+    # output cprintf intrinsic
+    output.append('function $cprintf(l %fmt, w %item) {')
+    output.append('@start')
+    output.append('    call $printf(l %fmt, ..., w %item)')
+    output.append('    ret')
+    output.append('}')
 
     for item in ast.definitions:
         if isinstance(item, LangStruct):
@@ -54,12 +61,17 @@ def emit_struct(ast: LangStruct, output: list[str]):
     # TODO
     pass
 
+# TODO get rid of this global variable. it's hideous
+current_function: Function
+
 # Preconditions:
 # - All type variables must be set to type constants
 # - Unique variable declarations
 # - Variable declarations proceed assignments
 # - Analysis must succeed
 def emit_func(ast: Function, output: list[str]):
+    global current_function
+    current_function = ast
     if ast.name == 'main':
         assert ast.ty.name == 'Void'
 
@@ -108,13 +120,6 @@ def emit_func(ast: Function, output: list[str]):
         # Does not return a temporary in this case
         pass
 
-    # Inject code for cprintf function
-    if ast.name == 'cprintf':
-        assert len(ast.statements) == 0
-        output.append('    call $printf(l %fmt, ..., w %item)')
-
-
-
     # Emit argument local variables
     for param in ast.params:
         (param_name, param_ty) = param
@@ -135,43 +140,22 @@ def emit_func(ast: Function, output: list[str]):
     # Emit local variables
     global var_types
     var_types = {}
-    for statement in ast.statements:
-        # Assume no nested variables for now
-        # Assume that UInt is the only valid type
-        if isinstance(statement, AssignmentStatement) and statement.init:
-            assert isinstance(statement.lh_expr.type, TyCon) # True if analysis succeeded
-            var_types[statement.lh_expr.name] = statement.lh_expr.type.name
-            if statement.lh_expr.type.name in ['UInt', 'Int', 'StaticCStr']:
-                output.append('    %{}_StackPtr =l alloc8 8'.format(statement.lh_expr.name))
-            elif statement.lh_expr.type.name in ['UInt32', 'Int32', 'Bool']:
-                output.append('    %{}_StackPtr =l alloc4 4'.format(statement.lh_expr.name))
-            elif statement.lh_expr.type.name in struct_types:
-                # Output a stack ptr with custom allocation size for struct
-                struct_ty_name = statement.lh_expr.type.name 
-                assert struct_ty_name in struct_types
-                struct_info = struct_types[struct_ty_name]
-                if struct_info.alignment == 4:
-                    output.append('    %{}_StackPtr =l alloc4 {}'.format(statement.lh_expr.name, struct_info.size))
-                elif struct_info.alignment == 8:
-                    output.append('    %{}_StackPtr =l alloc8 {}'.format(statement.lh_expr.name, struct_info.size))
-                else:
-                    raise Exception('unexpected alignment')
-            elif statement.lh_expr.type.name in ['Void']:
-                # You can still take the address of a void value.
-                output.append('    %{}_StackPtr =l alloc4 0'.format(statement.lh_expr.name))
-            elif statement.lh_expr.type.name in ['Never']:
-                # A variable that is never will never be assigned a value.
-                # Therefore you cannot take the address of it during emission.
-                # Therefore it doesn't need a stack pointer variable.
-                pass
-            else:
-                print(statement.lh_expr)
-                raise Exception('unsupported emission type')
 
     # Functions can't have tail expressions
     emit_statement_list(ast.statements, None, output)
 
     output.append('@fn_end')
+
+    # Entry function
+    if ast.name == 'main':
+
+        panic_flag_val_id = make_anon()
+        output.append('    %anon_i{} =w loadw $panicFlag'.format(panic_flag_val_id))
+        output.append('    jnz %anon_i{}, @print_panic, @end_print_panic'.format(panic_flag_val_id))
+        output.append('@print_panic')
+        terminated_msg = make_static_cstr('Program terminated unexpectedly!\\n')
+        output.append('    call $printf(l $staticCStr_i{}, ...)'.format(terminated_msg))
+        output.append('@end_print_panic')
 
     # Inject a return if we don't return anything
     if ast.ty.name in ['Void', 'Never']:
@@ -182,8 +166,41 @@ def emit_func(ast: Function, output: list[str]):
 
 # Emit Statements in a block
 def emit_statement_list(statements: StatementList, tail: Expr | None, output) -> str:
+    global var_types
+
     for statement in statements:
         if isinstance(statement, AssignmentStatement):
+            if statement.init:
+                # Emit local variable
+                assert isinstance(statement.lh_expr.type, TyCon) # True if analysis succeeded
+                var_types[statement.lh_expr.name] = statement.lh_expr.type.name
+                if statement.lh_expr.type.name in ['UInt', 'Int', 'StaticCStr']:
+                    output.append('    %{}_StackPtr =l alloc8 8'.format(statement.lh_expr.name))
+                elif statement.lh_expr.type.name in ['UInt32', 'Int32', 'Bool']:
+                    output.append('    %{}_StackPtr =l alloc4 4'.format(statement.lh_expr.name))
+                elif statement.lh_expr.type.name in struct_types:
+                    # Output a stack ptr with custom allocation size for struct
+                    struct_ty_name = statement.lh_expr.type.name 
+                    assert struct_ty_name in struct_types
+                    struct_info = struct_types[struct_ty_name]
+                    if struct_info.alignment == 4:
+                        output.append('    %{}_StackPtr =l alloc4 {}'.format(statement.lh_expr.name, struct_info.size))
+                    elif struct_info.alignment == 8:
+                        output.append('    %{}_StackPtr =l alloc8 {}'.format(statement.lh_expr.name, struct_info.size))
+                    else:
+                        raise Exception('unexpected alignment')
+                elif statement.lh_expr.type.name in ['Void']:
+                    # You can still take the address of a void value.
+                    output.append('    %{}_StackPtr =l alloc4 0'.format(statement.lh_expr.name))
+                elif statement.lh_expr.type.name in ['Never']:
+                    # A variable that is never will never be assigned a value.
+                    # Therefore you cannot take the address of it during emission.
+                    # Therefore it doesn't need a stack pointer variable.
+                    pass
+                else:
+                    print(statement.lh_expr)
+                    raise Exception('unsupported emission type')
+
             tmp = emit_expr(statement.rh_expr, output)
             # Check for never type
             rh_expr_ty = statement.rh_expr.type # type: ignore
@@ -253,12 +270,18 @@ NUMERIC_TYPES = [
     'Int32'
 ]
 
+gl_map_exit_scope_id_to_end_label_id: dict[int, int] = {}
+
 def emit_expr(node, output: list[str]) -> str:
+    global current_function # TODO don't use global
+
     if isinstance(node, ExprBlock):
         return emit_statement_list(node.block.statements, node.block.tail, output)
     elif isinstance(node, BinOp):
+        assert node.left.type.name == node.right.type.name # type: ignore
         numeric_operands = node.left.type.name in NUMERIC_TYPES and node.right.type.name in NUMERIC_TYPES # type: ignore
         bool_operands = node.left.type.name == 'Bool' and node.right.type.name == 'Bool' # type: ignore
+        operand_ty: TyCon = node.left.type # type: ignore
 
         # Map node operator to qbe operator
         qbe_op = None
@@ -274,12 +297,35 @@ def emit_expr(node, output: list[str]) -> str:
         elif node.op == '/':
             qbe_op = 'div'
             assert numeric_operands
+        elif node.op == '%':
+            qbe_op = 'rem'
+            assert numeric_operands
         elif node.op == 'and':
             qbe_op = 'and'
             assert bool_operands
         elif node.op == 'or':
             qbe_op = 'or'
             assert bool_operands
+        elif node.op == '==':
+            # TODO handle overloaded equal operator
+            if operand_ty.name in ['Bool', 'Int32', 'UInt32']:
+                qbe_op = 'ceqw'
+            elif operand_ty.name in ['Int', 'UInt']:
+                qbe_op = 'ceql'
+            else:
+                raise Exception('unhandled')
+        elif node.op == '!=':
+            # TODO handle overloaded equal operator
+            qbe_op = 'ne'
+        elif node.op in ['<=', '<', '>=', '>']:
+            # TODO handle float types here
+            cmp_dict = {'<=': 'le', '<': 'lt', '>=': 'ge', '>': 'gt'}
+            cmp_component = cmp_dict[node.op]
+            size_dict = {'Int': 'l', 'Int32': 'w', 'UInt': 'l', 'UInt32': 'w'}
+            size_component = size_dict[operand_ty.name]
+            signed_dict = {'Int': 's', 'Int32': 's', 'UInt': 'u', 'UInt32': 'u'}
+            signed_component = signed_dict[operand_ty.name]
+            qbe_op = 'c' + signed_component + cmp_component + size_component
         else: 
             raise Exception('unsupported operator')
         assert qbe_op != None
@@ -296,12 +342,19 @@ def emit_expr(node, output: list[str]) -> str:
         if node.right.type.name == 'Never': # type: ignore
             return 'Never'
 
+
+        # TODO Check if overflow occurs before attempting operation when numeric
+        # if node.op in ['+', '-', '/', '*']:
+            # emit_overflow_underflow_test(node.op, operand_ty, output, lh_expr, rh_expr)
+
         # Output instruction for binary operation
         anon_id = make_anon()
 
         if ty_name in ['UInt', 'Int']:
             output.append('    %anon_i{} =l {} {}, {}'.format(anon_id, qbe_op, lh_expr, rh_expr))
-        elif ty_name in ['Int32', 'UInt32', 'Bool']:
+        elif ty_name in ['Int32', 'UInt32']:
+            output.append('    %anon_i{} =w {} {}, {}'.format(anon_id, qbe_op, lh_expr, rh_expr))
+        elif ty_name in ['Bool']:
             output.append('    %anon_i{} =w {} {}, {}'.format(anon_id, qbe_op, lh_expr, rh_expr))
         else:
             raise Exception('unhandled type')
@@ -318,6 +371,23 @@ def emit_expr(node, output: list[str]) -> str:
         assert ty_name == 'StaticCStr'
 
         return '$staticCStr_i' + str(make_static_cstr(node.value))
+    elif isinstance(node, BreakExpr):
+        if node.expr != None:
+            raise Exception('Unsupported at this time')
+        else:
+            exit_scope = current_function.exit_scope_mappings[node.exit_id._id]
+            end_label_id = gl_map_exit_scope_id_to_end_label_id[exit_scope._id]
+            output.append('    jmp @while_end_i{}'.format(end_label_id))
+            break_label_id = make_label_id()
+            output.append('@break_i{}'.format(break_label_id))
+            return 'Never'
+    elif isinstance(node, SkipExpr):
+        exit_scope = current_function.exit_scope_mappings[node.exit_id._id]
+        end_label_id = gl_map_exit_scope_id_to_end_label_id[exit_scope._id]
+        output.append('    jmp @while_start_i{}'.format(end_label_id))
+        break_label_id = make_label_id()
+        output.append('@continue_i{}'.format(break_label_id))
+        return 'Never'
 
     elif isinstance(node, Return):
         if node.expr != None:
@@ -372,6 +442,23 @@ def emit_expr(node, output: list[str]) -> str:
         else:
             print(node)
             raise Exception('unhandled type')
+    elif isinstance(node, WhileExpr):
+
+        assert node.block.tail == None
+        label_id = make_label_id()
+        gl_map_exit_scope_id_to_end_label_id[node.exit_scope._id] = label_id
+        output.append('@while_start_i{}'.format(label_id))
+        cond_expr = emit_expr(node.cond, output)
+        # Don't emit rest of code if condition never resolves
+        if node.cond.type.name == 'Never': # type: ignore
+            return 'Never'
+        output.append('    jnz {}, @while_body_start_i{}, @while_end_i{}'.format(cond_expr, label_id, label_id))
+        output.append('@while_body_start_i{}'.format(label_id))
+        emit_statement_list(node.block.statements, None, output)
+        output.append('    jmp @while_start_i{}'.format(label_id))
+        output.append('@while_end_i{}'.format(label_id))
+
+        return 'Never'
     elif isinstance(node, IfExpr):
         assert node.condition.type.name in ['Bool', 'Never'] # type: ignore
 
@@ -623,3 +710,64 @@ def emit_expr(node, output: list[str]) -> str:
         
     print(node)
     raise Exception('unhandled expression')
+
+# def emit_overflow_underflow_test(op: str, operand_ty: TyCon, output: list[str], lh_expr: str, rh_expr: str):
+#     assert op in ['+', '-', '/', '*']
+
+#     MAX_UINT_STR = '18446744073709551615'
+#     MAX_INT_STR = '9223372036854775807'
+#     MIN_INT_STR = '-9223372036854775808'
+#     MAX_UINT32_STR = '4294967295'
+#     # TODO define this constant only once
+#     overflow_msg_id = make_static_cstr('Overflow encountered!\\n')
+#     if op == '+':
+#         if operand_ty.name == 'UInt':
+#             leftover_anon_id = make_anon()
+#             output.append('    %anon_i{} =l sub {}, {}'.format(leftover_anon_id, MAX_UINT_STR, rh_expr))
+#             cmp_anon_id = make_anon()
+#             output.append('    %anon_i{} =w cugtl {}, %anon_i{}'.format(cmp_anon_id, lh_expr, leftover_anon_id))
+
+#             # Overflow branching
+#             overflow_label_id = make_label_id()
+#             output.append('    jnz %anon_i{}, @overflow_start_i{}, @overflow_end_i{}'.format(cmp_anon_id, leftover_anon_id, leftover_anon_id))
+#             output.append('@overflow_start_i{}'.format(overflow_label_id))
+#             output.append('    call $cprintf(l $staticCStr_i{}, w 0)'.format(overflow_msg_id))
+#             output.append('    storew 1, $panicFlag')
+#             output.append('    jmp @fn_end')
+#             output.append('@overflow_end_i{}'.format(overflow_label_id))
+#         elif operand_ty.name == 'UInt32':
+#             leftover_anon_id = make_anon()
+#             output.append('    %anon_i{} =w sub {}, {}'.format(leftover_anon_id, MAX_UINT32_STR, rh_expr))
+#             cmp_anon_id = make_anon()
+#             output.append('    %anon_i{} =w cugtw {}, %anon_i{}'.format(cmp_anon_id, lh_expr, leftover_anon_id))
+
+#             # Overflow branching
+#             overflow_label_id = make_label_id()
+#             output.append('    jnz %anon_i{}, @overflow_start_i{}, @overflow_end_i{}'.format(cmp_anon_id, leftover_anon_id, leftover_anon_id))
+#             output.append('@overflow_start_i{}'.format(overflow_label_id))
+#             output.append('    call $cprintf(l $staticCStr_i{}, w 0)'.format(overflow_msg_id))
+#             output.append('    storew 1, $panicFlag')
+#             output.append('    jmp @fn_end')
+#             output.append('@overflow_end_i{}'.format(overflow_label_id))
+#         elif operand_ty.name == 'Int':
+#             first_cmp_anon_id = make_anon()
+#             max_leftover_anon_id = make_anon()
+#             second_cmp_anon_id = make_anon()
+#             cmp_anon_id = make_anon()
+#             output.append('    %anon_i{} =w csgtl {}, 0'.format(first_cmp_anon_id, rh_expr))
+#             output.append('    %anon_i{} =l sub {}, {}'.format(max_leftover_anon_id, MAX_INT_STR, rh_expr))
+#             output.append('    %anon_i{} =w csgtl {}, %anon_id{}'.format(second_cmp_anon_id, lh_expr, max_leftover_anon_id))
+            
+#             raise Exception('TODO')
+#         elif operand_ty.name == 'Int32':
+#             raise Exception('TODO')
+#         else:
+#             raise Exception('TODO')
+#     elif op == '-':
+#         raise Exception('TODO')
+#     elif op == '/':
+#         raise Exception('TODO')
+#     elif op == '*':
+#         raise Exception('TODO')
+#     else:
+#         raise Exception('Unhandled operation')
