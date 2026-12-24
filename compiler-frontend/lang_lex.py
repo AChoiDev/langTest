@@ -7,7 +7,6 @@ keywords = [
     'else', 
     'ret',
     'break',
-    # 'loop',
     # 'when',
     # 'in',
     'while', 
@@ -15,11 +14,9 @@ keywords = [
     # 'throw',
     # 'then', 
     # 'for',
-    # 'cont',
+    # 'map',
+    # 'next',
     'skip',
-    # 'try',
-    # 'catch',
-    # 'await',
 
     # Boolean
     'or',
@@ -36,8 +33,6 @@ keywords = [
     'struct',
     # 'union',
     # 'enum',
-    # 'async',
-    # 'unsafe',
     # 'alias',
 
     # Others
@@ -45,7 +40,12 @@ keywords = [
     # 'auto',
 
     # Reserved
-    # 'next',
+    # 'unsafe',
+    # 'async',
+    # 'try',
+    # 'catch',
+    # 'await',
+    # 'cont',
     # 'ext',
     # 'from',
     # 'get',
@@ -57,7 +57,6 @@ keywords = [
     # 'on',
     # 'record',
     # 'safe',
-    # 'set',
     # 'var',
     # 'mut',
     # 'val',
@@ -93,6 +92,7 @@ keywords = [
     # 'virtual',
     # 'volatile',
     # 'ty',
+    # 'loop',
     # 'type',
     # 'of',
     # 'where',
