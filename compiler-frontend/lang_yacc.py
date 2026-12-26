@@ -170,13 +170,7 @@ def p_reassignment_statement(p):
     'statement : ID EQUAL expression SEMICOLON'
     p[0] = AssignmentStatement(StatementVariable(p[1], TyVar()), p[3], False)
 
-def p_expr_bang(p):
-    'expression : BANG expression'
-    p[0] = UnaryOp(p[2], p[1], TyVar())
 
-def p_expr_uminus(p):
-    'expression : MINUS expression %prec UMINUS'
-    p[0] = UnaryOp(p[2], p[1], TyVar())
 
 @dataclass
 class Call(Expr):
@@ -191,6 +185,14 @@ def p_expr_call_empty(p):
 def p_expr_call_some(p):
     'expression : ID L_PAREN expression_list R_PAREN'
     p[0] = Call(p[1], TyVar(), p[3])
+
+def p_expr_bang(p):
+    'expression : BANG expression'
+    p[0] = UnaryOp(p[2], p[1], TyVar())
+
+def p_expr_uminus(p):
+    'expression : MINUS expression %prec UMINUS'
+    p[0] = UnaryOp(p[2], p[1], TyVar())
 
 def p_binary_expression(p):
     '''expression : expression DOT expression
