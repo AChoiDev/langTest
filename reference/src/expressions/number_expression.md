@@ -25,3 +25,13 @@ For example, the code below produces an error.
 ```
 a: Float = 16_777_217 // Error!
 ```
+
+---
+
+<details>
+<summary>Linked Test Cases</summary>
+<ul>
+    <li><a href="{{#include ../testCasesUrl.md}}/intExpression">intExpression</a></li>
+    <li><a href="{{#include ../testCasesUrl.md}}/floatExpression">floatExpression</a></li>
+</ul>
+</details>

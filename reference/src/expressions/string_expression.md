@@ -92,3 +92,12 @@ For mutable c-strings, you may need to use a byte string instead.
 
 Note that prepending `c` can only be done if the string is not formatting anything.
 This is because formatted strings require a dynamic memory allocation.
+
+---
+
+<details>
+<summary>Linked Test Cases</summary>
+<ul>
+    <li><a href="{{#include ../testCasesUrl.md}}/stringExpression">stringExpression</a></li>
+</ul>
+</details>
