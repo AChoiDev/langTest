@@ -1,6 +1,6 @@
 # Block Expression
 ```
-blockExpression: codeBlock
+blockExpression: (ID "@")? codeBlock
 ```
 Ex.
 ```rust
@@ -21,7 +21,7 @@ If no tail expression is present, then the `Void` value will be used instead.
 The earlier occurrence of a never statement/tail-expression takes priority for never propagation.
 ```rust
 {
-    return 3 // This statement takes priority in never propagation
+    ret 3 // This statement takes priority in never propagation
 
     fatal("Panic!")
 }

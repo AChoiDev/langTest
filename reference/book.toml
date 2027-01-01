@@ -3,5 +3,3 @@ title = "Lang Reference"
 authors = ["Aria Choi"]
 language = "en"
 
-[output.html.fold]
-enable = true
